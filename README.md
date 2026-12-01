@@ -182,6 +182,16 @@ V1.1.6__操作日志模块.sql
 
 > 注意：`application.yml` 与 `application-dev.yml` 中的默认密钥仅供本地开发，开源部署前务必替换。
 
+**本地开发用 `.env` 文件：**
+
+```bash
+cd verflow-server
+cp .env.example .env       # Windows: copy .env.example .env
+# 编辑 .env，填入自己的数据库和 Redis 账号密码
+```
+
+`.env` 已在 `.gitignore` 中，不会被提交。IDEA 中打开 `Run/Debug Configurations` → `VerFlowApplication` → `环境变量(E)` 右侧的文件夹图标 → 选中 `verflow-server/.env`，启动时即可自动读取。命令行启动则需要先 `export`（Windows 用 `set` / PowerShell 用 `$env:`）或在 IDE 中由插件加载，Spring Boot 本身不直接读 `.env` 文件。
+
 ### 3. 启动后端
 
 ```bash
