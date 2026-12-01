@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VerFlow 执行步骤 · 视觉方案对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #eef2f7;
+    color: #1f2937;
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1180px; margin: 0 auto; padding: 30px 20px 70px; }
+
+  .page-head h1 { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.2px; }
+  .page-head p { margin: 0; color: #6b7688; font-size: 13px; line-height: 1.8; max-width: 820px; }
+  .page-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
+  .page-nav a {
+    padding: 6px 13px; border-radius: 999px; background: #fff; color: #475569;
+    font-size: 12px; text-decoration: none; border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  }
+  .page-nav a:hover { color: #2563eb; border-color: #bfdbfe; }
+
+  .variant {
+    background: #fff; border-radius: 16px; padding: 20px 22px 22px; margin-bottom: 24px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 18px 36px -30px rgba(15, 23, 42, .5);
+    scroll-margin-top: 18px;
+  }
+  .variant > header {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+    padding-bottom: 14px; margin-bottom: 20px; border-bottom: 1px solid #f1f5f9;
+  }
+  .v-title { display: flex; align-items: center; gap: 10px; }
+  .v-tag {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 22px; padding: 0 9px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    background: #eff6ff; color: #2563eb; letter-spacing: .3px;
+  }
+  .v-title h2 { margin: 0; font-size: 15px; }
+  .v-desc { margin: 0; max-width: 560px; color: #7b8798; font-size: 12.5px; line-height: 1.75; text-align: right; }
+
+  /* 公共：蛇形栅格，右侧留出弯道空间 */
+  .rows { position: relative; padding-right: 54px; }
+  .row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .step { position: relative; display: flex; flex-direction: column; align-items: center; }
+
+  .turn {
+    position: absolute;
+    left: calc((100% - 54px) * 0.9 + 18px);
+    width: 56px;
+    box-sizing: border-box;
+    border: 2px solid currentColor;
+    border-left: none;
+    border-top-right-radius: 26px;
+    border-bottom-right-radius: 26px;
+    color: #e2e8f0;
+  }
+  .turn::after {
+    content: ""; position: absolute; left: -1px; bottom: -7px; width: 0; height: 0;
+    border-top: 6px solid transparent; border-bottom: 6px solid transparent;
+    border-right: 8px solid currentColor;
+  }
+  .turn.is-done { color: #4ade80; }
+  .turn.is-run { color: #60a5fa; }
+  .turn.is-wait { color: #e2e8f0; }
+
+  .ico { width: 12px; height: 12px; display: block; }
+  .spin {
+    display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid rgba(37, 99, 235, .28); border-top-color: #2563eb;
+    animation: spin .75s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  @keyframes breathe {
+    0%, 100% { box-shadow: 0 0 0 4px rgba(37, 99, 235, .12); }
+    50% { box-shadow: 0 0 0 8px rgba(37, 99, 235, .04); }
+  }
+
+  /* ============ A 卡片流 ============ */
+  .v1 .row--b { margin-top: 24px; }
+  .v1 .step { padding: 0 7px; }
+  .v1 .card {
+    position: relative; width: 100%; padding: 11px 11px 10px 14px;
+    background: #fff; border: 1px solid #e8edf5; border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 20px -18px rgba(16, 24, 40, .8);
+    transition: box-shadow .2s, border-color .2s, transform .2s;
+  }
+  .v1 .card:hover { transform: translateY(-1px); box-shadow: 0 2px 4px rgba(16, 24, 40, .05), 0 14px 24px -16px rgba(16, 24, 40, .55); }
+  .v1 .card::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    border-radius: 12px 0 0 12px; background: #e6ebf3;
+  }
+  .v1 .is-done .card::before { background: linear-gradient(180deg, #4ade80, #16a34a); }
+  .v1 .is-run .card::before { background: linear-gradient(180deg, #60a5fa, #2563eb); }
+  .v1 .is-run .card { border-color: #bfdbfe; box-shadow: 0 0 0 3px rgba(59, 130, 246, .1), 0 10px 22px -16px rgba(37, 99, 235, .8); }
+  .v1 .head { display: flex; align-items: center; gap: 8px; }
+  .v1 .badge {
+    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%; font-size: 11px; font-weight: 700;
+    background: #f1f5f9; color: #94a3b8;
+  }
+  .v1 .is-done .badge { background: #dcfce7; color: #15803d; }
+  .v1 .is-run .badge { background: #dbeafe; color: #2563eb; }
+  .v1 .is-run .spin { width: 11px; height: 11px; }
+  .v1 .name {
+    font-size: 12.5px; font-weight: 600; color: #334155;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .v1 .meta { display: flex; align-items: center; gap: 5px; margin-top: 7px; font-size: 11px; color: #9aa5b5; }
+  .v1 .dot { width: 5px; height: 5px; border-radius: 50%; background: #cbd5e1; }
+  .v1 .is-done .meta { color: #16a34a; }
+  .v1 .is-done .dot { background: #22c55e; }
+  .v1 .is-run .meta { color: #2563eb; }
+  .v1 .is-run .dot { background: #3b82f6; animation: pulse 1.4s ease-in-out infinite; }
+  .v1 .chev { display: none; }
+  /* 弯道放在卡片右侧留白里，避免划线穿过卡片 */
+  .v1 .turn { top: 23px; height: 92px; left: calc(100% - 62px); width: 50px; }
+
+  /* ============ B 胶囊流 ============ */
+  .v2 .board {
+    background: #f7f9fc; border: 1px solid #eef2f8; border-radius: 14px; padding: 16px 12px 14px;
+  }
+  .v2 .row--b { margin-top: 28px; }
+  .v2 .step { padding: 0 4px; }
+  .v2 .pill {
+    display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+    padding: 6px 11px 6px 7px; border-radius: 999px; font-size: 12px; font-weight: 500;
+    white-space: nowrap; border: 1px solid #e5eaf2; background: #fff; color: #8290a5;
+    transition: box-shadow .2s, transform .2s;
+  }
+  .v2 .pill:hover { transform: translateY(-1px); }
+  .v2 .pill i {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 17px; height: 17px; border-radius: 50%; background: #f1f5f9; color: #9aa5b5;
+    font-size: 10px; font-weight: 700; font-style: normal; flex: 0 0 auto;
+  }
+  .v2 .is-done .pill { background: #ecfdf5; border-color: #a7f3d0; color: #15803d; box-shadow: 0 3px 8px -4px rgba(16, 185, 129, .55); }
+  .v2 .is-done .pill i { background: #16a34a; color: #fff; }
+  .v2 .is-run .pill {
+    background: linear-gradient(135deg, #3b82f6, #2563eb); border-color: #2563eb; color: #fff;
+    box-shadow: 0 10px 18px -10px rgba(37, 99, 235, .9);
+  }
+  .v2 .is-run .pill i { background: rgba(255, 255, 255, .24); }
+  .v2 .is-run .spin { border-color: rgba(255, 255, 255, .45); border-top-color: #fff; }
+  .v2 .turn { top: 15px; height: 60px; }
+
+  /* ============ C 徽标流 ============ */
+  .v3 .row--b { margin-top: 26px; }
+  .v3 .step { padding-top: 2px; }
+  .v3 .node {
+    position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border-radius: 50%; font-size: 12px; font-weight: 700;
+    background: #fff; border: 1.5px dashed #cbd5e1; color: #a5b0c0;
+  }
+  .v3 .is-done .node {
+    background: linear-gradient(145deg, #34d399, #16a34a); border: none; color: #fff;
+    box-shadow: 0 5px 12px -4px rgba(22, 163, 74, .6);
+  }
+  .v3 .is-run .node {
+    background: linear-gradient(145deg, #60a5fa, #2563eb); border: none; color: #fff;
+    animation: breathe 2s ease-in-out infinite;
+  }
+  .v3 .is-run .spin { border-color: rgba(255, 255, 255, .45); border-top-color: #fff; }
+  .v3 .line { position: absolute; top: 16px; height: 2px; border-radius: 2px; background: #e5eaf2; color: #e5eaf2; }
+  .v3 .line--r { left: calc(50% + 20px); right: calc(-50% + 20px); }
+  .v3 .line--l { right: calc(50% + 20px); left: calc(-50% + 20px); }
+  .v3 .is-done .line { background: linear-gradient(90deg, #22c55e, #4ade80); color: #4ade80; }
+  .v3 .line::after {
+    content: ""; position: absolute; top: -4px; width: 0; height: 0;
+    border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  }
+  .v3 .line--r::after { right: -1px; border-left: 7px solid currentColor; }
+  .v3 .line--l::after { left: -1px; border-right: 7px solid currentColor; }
+  .v3 .is-done .line--l { background: linear-gradient(90deg, #4ade80, #22c55e); }
+  .v3 .name { margin-top: 8px; font-size: 12.5px; font-weight: 600; color: #334155; white-space: nowrap; line-height: 18px; }
+  .v3 .status { margin-top: 3px; font-size: 11px; color: #9aa5b5; line-height: 16px; }
+  .v3 .is-done .status { color: #16a34a; }
+  .v3 .is-run .status { color: #2563eb; }
+  .v3 .turn { top: 17px; height: 103px; }
+
+  /* ============ D 进度带 ============ */
+  .v4 .board {
+    position: relative; border-radius: 16px; padding: 18px 14px 16px;
+    background: linear-gradient(180deg, #f5faff 0%, #ffffff 62%);
+    border: 1px solid #e6f0fb;
+  }
+  .v4 .row { position: relative; }
+  .v4 .row::before {
+    content: ""; position: absolute; left: 4%; right: 8%; top: 11px; height: 6px; border-radius: 999px;
+    background: linear-gradient(90deg, #16a34a, #4ade80);
+  }
+  .v4 .row--b { margin-top: 28px; }
+  /* 第二行从右往左推进：右端是执行中的第 6 步，越往左越靠后，颜色由蓝转灰 */
+  .v4 .row--b::before {
+    background: linear-gradient(90deg, #eef2f8 0%, #e6ecf5 46%, #a7cbf8 80%, #60a5fa 100%);
+    left: 8%; right: 4%;
+  }
+  .v4 .node {
+    position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 50%; font-size: 12px; font-weight: 700;
+    background: #fff; border: 1.5px solid #dbe3ee; color: #a5b0c0;
+  }
+  .v4 .is-done .node {
+    background: linear-gradient(145deg, #34d399, #16a34a); border-color: transparent; color: #fff;
+    box-shadow: 0 0 0 4px #fff, 0 5px 12px -4px rgba(22, 163, 74, .65);
+  }
+  .v4 .is-run .node {
+    background: linear-gradient(145deg, #60a5fa, #2563eb); border-color: transparent; color: #fff;
+    box-shadow: 0 0 0 4px #fff, 0 0 0 9px rgba(37, 99, 235, .09), 0 5px 12px -4px rgba(37, 99, 235, .7);
+  }
+  .v4 .is-wait .node { box-shadow: 0 0 0 4px #fff; }
+  .v4 .is-run .spin { border-color: rgba(255, 255, 255, .45); border-top-color: #fff; }
+  .v4 .name { margin-top: 9px; font-size: 12.5px; font-weight: 600; color: #334155; white-space: nowrap; line-height: 18px; }
+  .v4 .status { margin-top: 3px; font-size: 11px; color: #9aa5b5; line-height: 16px; }
+  .v4 .is-done .status { color: #16a34a; }
+  .v4 .is-run .status { color: #2563eb; font-weight: 600; }
+  .v4 .turn { top: 14px; height: 102px; }
+
+  @media (max-width: 900px) {
+    .v-name { font-size: 11px; }
+    .variant > header { flex-direction: column; }
+    .v-desc { text-align: left; }
+  }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin: 18px 0 6px; padding: 12px 14px; background: #fff; border-radius: 12px;
+    border: 1px solid #e5eaf2; box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  }
+  .toolbar button {
+    padding: 7px 16px; border-radius: 8px; border: 1px solid #bfdbfe; background: #eff6ff;
+    color: #2563eb; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+  }
+  .toolbar button:hover { background: #dbeafe; }
+  .toolbar .tip { color: #7b8798; font-size: 12px; }
+  .toolbar .tip b { color: #334155; font-weight: 600; }
+
+  .compare-title { margin: 26px 0 12px; font-size: 15px; }
+  table.compare {
+    width: 100%; border-collapse: separate; border-spacing: 0; background: #fff;
+    border: 1px solid #e8edf5; border-radius: 14px; overflow: hidden; font-size: 12.5px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  }
+  table.compare th, table.compare td { padding: 11px 14px; text-align: left; border-bottom: 1px solid #f1f5f9; }
+  table.compare th { background: #f8fafc; color: #64748b; font-weight: 600; font-size: 12px; }
+  table.compare tr:last-child td { border-bottom: none; }
+  table.compare td:first-child { font-weight: 600; color: #1f2937; }
+  table.compare td { color: #5b6678; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <h1>发布执行步骤 · 4 种视觉方案</h1>
+    <p>
+      布局保持蛇形链路不变（第一行 1→5，右侧弯道下绕，第二行 6→10 从右往左），只替换视觉语言。
+      示例状态统一为：1–5 成功、6 执行中、7–10 待执行，方便同时看三种状态的对比。
+    </p>
+  </div>
+  <nav class="page-nav">
+    <a href="#v1">A 卡片流</a>
+    <a href="#v2">B 胶囊流</a>
+    <a href="#v3">C 徽标流</a>
+    <a href="#v4">D 进度带</a>
+  </nav>
+
+  <div class="toolbar">
+    <button id="stateToggle" type="button">切换为「全部成功」</button>
+    <span class="tip">当前示例状态：<b id="stateLabel">1–5 成功 / 6 执行中 / 7–10 待执行</b></span>
+  </div>
+
+  <section class="variant v1" id="v1">
+    <header>
+      <div class="v-title"><span class="v-tag">方案 A</span><h2>卡片流</h2></div>
+      <p class="v-desc">每一步一张小卡片，带状态色条和状态点，层次最丰富、信息最完整。适合希望一眼看出"每步在做什么、结果如何"的场景。</p>
+    </header>
+    <div class="rows"></div>
+  </section>
+
+  <section class="variant v2" id="v2">
+    <header>
+      <div class="v-title"><span class="v-tag">方案 B</span><h2>胶囊流</h2></div>
+      <p class="v-desc">步骤压成胶囊标签，成功浅绿、执行中蓝色渐变、待执行描边灰，颜色最跳、体量最轻。适合追求精致感的轻量界面。</p>
+    </header>
+    <div class="board">
+      <div class="rows"></div>
+    </div>
+  </section>
+
+  <section class="variant v3" id="v3">
+    <header>
+      <div class="v-title"><span class="v-tag">方案 C</span><h2>徽标流</h2></div>
+      <p class="v-desc">渐变实心圆 + 渐变连线 + 双行文字，节点有立体感，当前步骤带呼吸光晕。视觉重心在线路上，最有"流程感"。</p>
+    </header>
+    <div class="rows"></div>
+  </section>
+
+  <section class="variant v4" id="v4">
+    <header>
+      <div class="v-title"><span class="v-tag">方案 D</span><h2>进度带</h2></div>
+      <p class="v-desc">一条彩色进度带贯穿全部节点，节点用白色描边"嵌"在带子上，背景带淡蓝渐变。最有数据看板感，整体完成度最强。</p>
+    </header>
+    <div class="board">
+      <div class="rows"></div>
+    </div>
+  </section>
+
+  <h2 class="compare-title">怎么选</h2>
+  <table class="compare">
+    <thead>
+      <tr>
+        <th>方案</th>
+        <th>视觉强度</th>
+        <th>信息密度</th>
+        <th>落地改动</th>
+        <th>适合</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>A 卡片流</td>
+        <td>中</td>
+        <td>高（每步一张卡）</td>
+        <td>中：卡片布局 + 弯道重排</td>
+        <td>想让每步信息都清楚、后台感强</td>
+      </tr>
+      <tr>
+        <td>B 胶囊流</td>
+        <td>中高（颜色最跳）</td>
+        <td>低（只有名称）</td>
+        <td>小：结构最接近现状</td>
+        <td>页面已经很长，步骤区越轻越好</td>
+      </tr>
+      <tr>
+        <td>C 徽标流</td>
+        <td>高（渐变 + 呼吸）</td>
+        <td>中</td>
+        <td>小：节点与连线换样式</td>
+        <td>想强调"流程在走"这件事</td>
+      </tr>
+      <tr>
+        <td>D 进度带</td>
+        <td>最高（整条彩色带）</td>
+        <td>中</td>
+        <td>中：需要两行色带渐变</td>
+        <td>想当成看板的核心视觉</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+  const BASE = [
+    { n: 1, name: '发布前检查', status: '成功' },
+    { n: 2, name: '执行数据库脚本', status: '成功' },
+    { n: 3, name: '目标主机检查', status: '成功' },
+    { n: 4, name: '备份当前版本', status: '成功' },
+    { n: 5, name: '上传发布包', status: '成功' },
+    { n: 6, name: '停止服务', status: '执行中' },
+    { n: 7, name: '解压并替换文件', status: '待排队' },
+    { n: 8, name: '启动服务', status: '待排队' },
+    { n: 9, name: '启动校验', status: '待排队' },
+    { n: 10, name: '结果汇总', status: '待排队' },
+  ];
+  const cls = (s) => (s.status === '成功' ? 'done' : s.status === '执行中' ? 'run' : 'wait');
+  const CHECK = '<svg class="ico" viewBox="0 0 16 16"><path d="M3.6 8.4l2.9 2.9 5.9-6.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const SPIN = '<span class="spin"></span>';
+  const icon = (s) => (cls(s) === 'done' ? CHECK : cls(s) === 'run' ? SPIN : s.n);
+
+  let allDone = false;
+
+  function renderAll() {
+    const list = BASE.map((s) => ({ ...s, status: allDone ? '成功' : s.status }));
+    const topRow = list.slice(0, 5);
+    const bottomRow = list.slice(5).reverse();
+    const turnCls = `is-${cls(list[4])}`;
+
+    /* A 卡片流 */
+    const aCell = (s, last, dir) => {
+      const chev = last ? '' : `<span class="chev chev--${dir}">${dir === 'r' ? '›' : '‹'}</span>`;
+      return `<div class="step is-${cls(s)}">
+        <div class="card">
+          <div class="head"><span class="badge">${icon(s)}</span><span class="name">${s.name}</span></div>
+          <div class="meta"><span class="dot"></span>${s.status}</div>
+        </div>${chev}</div>`;
+    };
+    document.querySelector('#v1 .rows').innerHTML =
+      `<div class="row">${topRow.map((s, i) => aCell(s, i === topRow.length - 1, 'r')).join('')}</div>` +
+      `<div class="row row--b">${bottomRow.map((s, i) => aCell(s, i === bottomRow.length - 1, 'l')).join('')}</div>` +
+      `<div class="turn ${turnCls}"></div>`;
+
+    /* B 胶囊流 */
+    const bCell = (s) => `<div class="step is-${cls(s)}"><span class="pill"><i>${icon(s)}</i>${s.name}</span></div>`;
+    document.querySelector('#v2 .rows').innerHTML =
+      `<div class="row">${topRow.map(bCell).join('')}</div>` +
+      `<div class="row row--b">${bottomRow.map(bCell).join('')}</div>` +
+      `<div class="turn ${turnCls}"></div>`;
+
+    /* C 徽标流 */
+    const cCell = (s, dir) => {
+      const line = dir === 'r'
+        ? '<span class="line line--r"></span>'
+        : dir === 'l' ? '<span class="line line--l"></span>' : '';
+      return `<div class="step is-${cls(s)}">${line}
+        <span class="node">${icon(s)}</span>
+        <span class="name">${s.name}</span>
+        <span class="status">${s.status}</span></div>`;
+    };
+    document.querySelector('#v3 .rows').innerHTML =
+      `<div class="row">${topRow.map((s, i) => cCell(s, i < topRow.length - 1 ? 'r' : '')).join('')}</div>` +
+      `<div class="row row--b">${bottomRow.map((s, i) => cCell(s, i > 0 ? 'l' : '')).join('')}</div>` +
+      `<div class="turn ${turnCls}"></div>`;
+
+    /* D 进度带 */
+    const dCell = (s) => `<div class="step is-${cls(s)}"><span class="node">${icon(s)}</span><span class="name">${s.name}</span><span class="status">${s.status}</span></div>`;
+    document.querySelector('#v4 .rows').innerHTML =
+      `<div class="row">${topRow.map(dCell).join('')}</div>` +
+      `<div class="row row--b">${bottomRow.map(dCell).join('')}</div>` +
+      `<div class="turn ${turnCls}"></div>`;
+  }
+
+  if (new URLSearchParams(location.search).get('state') === 'done') {
+    allDone = true;
+    document.getElementById('stateToggle').textContent = '切换为「执行中」';
+    document.getElementById('stateLabel').textContent = '10/10 全部成功（终态）';
+  }
+
+  renderAll();
+
+  document.getElementById('stateToggle').addEventListener('click', (e) => {
+    allDone = !allDone;
+    e.currentTarget.textContent = allDone ? '切换为「执行中」' : '切换为「全部成功」';
+    document.getElementById('stateLabel').textContent = allDone
+      ? '10/10 全部成功（终态）'
+      : '1–5 成功 / 6 执行中 / 7–10 待执行';
+    renderAll();
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 作者:laosuye;用途:发布申请版本号生成、发布配置级联选项与可复用打包产物查询。 -->
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.laosuye.verflow.modules.release.mapper.ReleaseApplicationMapper">
+
+    <!-- 查询指定日期前缀下已使用的最大版本序号;版本号形如 20261130.V3,按 .V 后缀取数字比较。 -->
+    <select id="selectMaxVersionSequence" resultType="java.lang.Integer">
+        SELECT MAX(CAST(SUBSTRING_INDEX(version_no, '.V', -1) AS UNSIGNED))
+        FROM release_application
+        WHERE delete_flag = 0
+          AND version_no LIKE CONCAT(#{prefix}, '.V%')
+    </select>
+
+    <!-- 发布配置级联选项:只返回启用配置、启用环境,并按配置已关联且启用的主机数量统计可用主机。 -->
+    <select id="selectEnabledConfigOptions" resultType="com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse">
+        SELECT
+            dc.id AS deploymentConfigId,
+            dc.config_name AS configName,
+            a.id AS applicationId,
+            a.application_name AS applicationName,
+            a.application_type AS applicationType,
+            e.id AS environmentId,
+            e.environment_name AS environmentName,
+            dc.database_config_id AS databaseConfigId,
+            dbc.config_name AS databaseConfigName,
+            COUNT(h.id) AS enabledHostCount
+        FROM deployment_config dc
+        INNER JOIN application a ON a.id = dc.application_id AND a.delete_flag = 0
+        INNER JOIN environment e ON e.id = dc.environment_id AND e.delete_flag = 0 AND e.status = 1
+        LEFT JOIN database_config dbc ON dbc.id = dc.database_config_id AND dbc.delete_flag = 0
+        LEFT JOIN deployment_config_host dch ON dch.deployment_config_id = dc.id AND dch.delete_flag = 0
+        LEFT JOIN host h ON h.id = dch.host_id AND h.status = 1 AND h.delete_flag = 0
+        WHERE dc.delete_flag = 0
+          AND dc.status = 1
+        GROUP BY dc.id, dc.config_name, a.id, a.application_name, a.application_type, e.id, e.environment_name,
+                 dc.database_config_id, dbc.config_name
+        ORDER BY e.environment_name, a.application_name, dc.config_name
+    </select>
+
+    <!-- 可复用打包产物:限定同一应用与环境、构建成功且制品可用,并按构建完成时间倒序;仅返回最近 50 条。 -->
+    <select id="selectArtifactOptions" resultType="com.laosuye.verflow.modules.release.dto.ReleaseArtifactOptionResponse">
+        SELECT
+            ba.id AS artifactId,
+            bt.task_no AS taskNo,
+            ba.artifact_name AS artifactName,
+            ba.artifact_type AS artifactType,
+            ba.file_size AS fileSize,
+            ba.sha256 AS sha256,
+            COALESCE(bt.end_time, bt.create_time) AS buildTime
+        FROM build_artifact ba
+        INNER JOIN build_task bt ON bt.id = ba.build_task_id AND bt.delete_flag = 0
+        WHERE ba.delete_flag = 0
+          AND ba.status = 'AVAILABLE'
+          AND bt.status = '成功'
+          AND bt.application_id = #{applicationId}
+          AND bt.environment_id = #{environmentId}
+          AND ba.artifact_type = #{applicationType}
+        ORDER BY COALESCE(bt.end_time, bt.create_time) DESC, ba.id DESC
+        LIMIT 50
+    </select>
+</mapper>

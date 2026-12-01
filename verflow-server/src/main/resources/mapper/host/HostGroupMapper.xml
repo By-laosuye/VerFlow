@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 作者：laosuye；用途：主机分组关联主机数量统计。 -->
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.laosuye.verflow.modules.host.mapper.HostGroupMapper">
+
+    <!-- 统计指定分组内未逻辑删除的主机数量，供左侧分组列表展示。 -->
+    <select id="countHostsByGroupIds" resultType="com.laosuye.verflow.modules.host.dto.HostGroupCount">
+        SELECT
+            h.host_group_id AS hostGroupId,
+            COUNT(1) AS hostCount
+        FROM host h
+        WHERE h.delete_flag = 0
+          AND h.host_group_id IN
+        <foreach collection="groupIds" item="groupId" open="(" separator="," close=")">
+            #{groupId}
+        </foreach>
+        GROUP BY h.host_group_id
+    </select>
+</mapper>

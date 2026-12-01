@@ -1,0 +1,18 @@
+# 作者：laosuye
+# 开发环境连接配置；日志沿用 application.yml 的控制台配置，不写入任何日志文件。
+spring:
+  datasource:
+    # 开发环境连的是公网 MySQL，必须显式设置建连/读写超时与 TCP 保活：
+    # 缺少这些参数时，链路闪断会让驱动的读操作无限期挂起，最终表现为请求长时间 500。
+    url: ${VERFLOW_DB_URL:jdbc:mysql://xxxx:3306/verflow?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&connectTimeout=5000&socketTimeout=60000&tcpKeepAlive=true}
+    username: ${VERFLOW_DB_USERNAME:xx}
+    password: ${VERFLOW_DB_PASSWORD:xx}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${VERFLOW_REDIS_HOST:xxxx}
+      port: ${VERFLOW_REDIS_PORT:6379}
+      password: ${VERFLOW_REDIS_PASSWORD:xx}
+      database: ${VERFLOW_REDIS_DATABASE:0}
+      timeout: ${VERFLOW_REDIS_TIMEOUT:3s}
+

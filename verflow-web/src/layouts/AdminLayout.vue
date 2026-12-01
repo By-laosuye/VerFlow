@@ -1,0 +1,309 @@
+<script setup lang="ts">
+import { Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+
+/**
+ * 已登录后台通用框架，统一提供导航栏、顶栏和业务内容承载区域。
+ *
+ * @author laosuye
+ */
+const router = useRouter()
+const appStore = useAppStore()
+const authStore = useAuthStore()
+
+/** 销毁服务端登录态后返回登录页。 */
+async function logout(): Promise<void> {
+  try {
+    await authStore.logout()
+    await router.replace({ name: 'login' })
+  } catch {
+    ElMessage.error('退出失败，请稍后重试')
+  }
+}
+</script>
+
+<template>
+  <el-container class="admin-shell">
+    <el-aside :width="appStore.sidebarCollapsed ? '64px' : '224px'" class="admin-sidebar">
+      <div class="brand" :class="{ 'is-collapsed': appStore.sidebarCollapsed }">
+        <span class="brand-mark">VF</span>
+        <span v-show="!appStore.sidebarCollapsed" class="brand-name">VERFLOW</span>
+      </div>
+
+      <el-menu
+        :default-active="$route.path"
+        :collapse="appStore.sidebarCollapsed"
+        :collapse-transition="false"
+        router
+        class="admin-menu"
+      >
+        <el-menu-item index="/">
+          <el-icon><HomeFilled /></el-icon>
+          <template #title>首页看板</template>
+        </el-menu-item>
+        <el-menu-item-group title="基础配置">
+          <el-menu-item index="/hosts">
+            <el-icon><Monitor /></el-icon>
+            <template #title>主机管理</template>
+          </el-menu-item>
+          <el-menu-item index="/environments">
+            <el-icon><Connection /></el-icon>
+            <template #title>环境配置</template>
+          </el-menu-item>
+          <el-menu-item index="/applications">
+            <el-icon><Files /></el-icon>
+            <template #title>应用管理</template>
+          </el-menu-item>
+          <el-menu-item index="/git-credentials">
+            <el-icon><Key /></el-icon>
+            <template #title>凭证管理</template>
+          </el-menu-item>
+        </el-menu-item-group>
+        <el-menu-item-group title="数据库管理">
+          <el-menu-item index="/database-configs">
+            <el-icon><Coin /></el-icon>
+            <template #title>数据库配置</template>
+          </el-menu-item>
+          <el-menu-item index="/db-scripts">
+            <el-icon><Document /></el-icon>
+            <template #title>数据库脚本</template>
+          </el-menu-item>
+        </el-menu-item-group>
+        <el-menu-item-group title="交付管理">
+          <el-menu-item index="/build-configs">
+            <el-icon><Box /></el-icon>
+            <template #title>构建配置</template>
+          </el-menu-item>
+          <el-menu-item index="/deployment-configs">
+            <el-icon><Promotion /></el-icon>
+            <template #title>发布配置</template>
+          </el-menu-item>
+          <el-menu-item index="/release-applications">
+            <el-icon><Tickets /></el-icon>
+            <template #title>发布申请</template>
+          </el-menu-item>
+        </el-menu-item-group>
+        <el-menu-item-group title="平台设置">
+          <el-menu-item index="/global-config">
+            <el-icon><Setting /></el-icon>
+            <template #title>全局配置</template>
+          </el-menu-item>
+          <el-menu-item index="/users">
+            <el-icon><User /></el-icon>
+            <template #title>用户管理</template>
+          </el-menu-item>
+          <el-menu-item index="/operation-logs">
+            <el-icon><List /></el-icon>
+            <template #title>操作日志</template>
+          </el-menu-item>
+        </el-menu-item-group>
+      </el-menu>
+    </el-aside>
+
+    <el-container class="admin-main">
+      <el-header class="admin-header">
+        <el-tooltip :content="appStore.sidebarCollapsed ? '展开导航' : '收起导航'" placement="bottom">
+          <el-button
+            :icon="appStore.sidebarCollapsed ? Expand : Fold"
+            text
+            size="large"
+            aria-label="切换导航栏"
+            @click="appStore.toggleSidebar"
+          />
+        </el-tooltip>
+        <el-breadcrumb separator="/" class="admin-breadcrumb">
+          <el-breadcrumb-item>VerFlow</el-breadcrumb-item>
+          <el-breadcrumb-item>{{ $route.meta.title }}</el-breadcrumb-item>
+        </el-breadcrumb>
+        <div class="header-spacer" />
+        <el-dropdown trigger="click">
+          <button class="user-trigger" type="button">
+            <span class="user-avatar">{{ (authStore.displayName || '管').slice(0, 1) }}</span>
+            <span class="user-name">{{ authStore.displayName || '管理员' }}</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item :icon="SwitchButton" @click="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-header>
+
+      <el-main class="admin-content">
+        <!-- 以完整路径作为 key:同一页面切换到不同记录(例如从一条发布跳到另一条发布)时强制重建,
+             避免复用组件实例后仍沿用上一条记录的编号与实时连接 -->
+        <router-view :key="$route.fullPath" />
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<style scoped>
+.admin-shell {
+  height: 100vh;
+  min-height: 0;
+  background: #f5f7fb;
+}
+
+.admin-sidebar {
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-right: 1px solid #e4e9f2;
+  background: #ffffff;
+  transition: width 0.2s ease;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 18px;
+  border-bottom: 1px solid #edf0f5;
+}
+
+.brand.is-collapsed {
+  justify-content: center;
+  padding: 0;
+}
+
+.brand-mark,
+.user-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+}
+
+.brand-name {
+  color: #172033;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.admin-menu {
+  padding: 10px 8px 18px;
+  border-right: 0;
+}
+
+.admin-menu :deep(.el-menu-item) {
+  height: 42px;
+  margin: 1px 0;
+  border-radius: 6px;
+  color: #475569;
+  line-height: 42px;
+}
+
+.admin-menu :deep(.el-menu-item:hover) {
+  background: #f5f7fb;
+}
+
+.admin-menu :deep(.el-menu-item.is-active) {
+  background: #edf4ff;
+  color: #2563eb;
+  font-weight: 500;
+}
+
+.admin-menu :deep(.el-menu-item .el-icon) {
+  color: inherit;
+}
+
+.admin-menu :deep(.el-menu-item-group__title) {
+  padding: 13px 10px 6px !important;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.admin-menu :deep(.el-menu-item-group > ul) {
+  padding: 0;
+}
+
+.admin-menu.el-menu--collapse :deep(.el-menu-item-group__title) {
+  padding: 8px 0 !important;
+  color: transparent;
+  font-size: 0;
+}
+
+.admin-main {
+  min-width: 0;
+  min-height: 0;
+}
+
+.admin-header {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  padding: 0 24px 0 16px;
+  border-bottom: 1px solid #e4e9f2;
+  background: #ffffff;
+}
+
+.admin-breadcrumb {
+  margin-left: 8px;
+}
+
+.header-spacer {
+  flex: 1;
+}
+
+.user-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  background: #e8f0ff;
+  color: #2563eb;
+}
+
+.user-name {
+  font-size: 14px;
+}
+
+.admin-content {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 760px) {
+  .admin-sidebar {
+    width: 64px !important;
+  }
+
+  .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .brand-name,
+  .user-name,
+  .admin-breadcrumb {
+    display: none;
+  }
+}
+</style>

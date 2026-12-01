@@ -1,0 +1,30 @@
+# 作者：laosuye
+# VerFlow 本地构建与运行产物忽略规则
+
+# Java / Maven
+verflow-server/target/
+*.class
+
+# Node.js
+verflow-web/node_modules/
+verflow-web/dist/
+
+# IDE 与系统文件
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 本地运行配置与平台文件
+.env
+.env.local
+runtime/
+artifacts/
+logs/
+
+# 本地开发辅助工具的会话与工作记忆
+.workbuddy/
+
+# 项目级 AI 协作规则（仅本地使用，不随开源仓库分发）
+AGENTS.md

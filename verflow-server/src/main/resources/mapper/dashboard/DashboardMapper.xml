@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 作者:laosuye;用途:首页看板状态统计与打包/发布任务合并分页查询。 -->
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.laosuye.verflow.modules.dashboard.mapper.DashboardMapper">
+
+    <!-- 按任务来源与状态归集打包和发布记录,今日口径由服务端零点参数决定。 -->
+    <select id="selectStatusStats" resultType="com.laosuye.verflow.modules.dashboard.dto.DashboardStatRow">
+        SELECT
+            source,
+            status,
+            SUM(CASE WHEN create_time &gt;= #{todayStart} THEN 1 ELSE 0 END) AS today_count,
+            COUNT(*) AS total_count
+        FROM (
+            SELECT 'BUILD' AS source, status, create_time
+            FROM build_task
+            WHERE delete_flag = 0
+            UNION ALL
+            SELECT 'RELEASE' AS source, status, create_time
+            FROM release_application
+            WHERE delete_flag = 0
+        ) t
+        GROUP BY source, status
+    </select>
+
+    <!-- 两类任务共用的合并结果;回滚记录单独标注 task_type,普通记录缺省按 DEPLOY 处理。 -->
+    <sql id="recentTaskUnion">
+        <!-- 字面量显式指定排序规则,与业务表 utf8mb4_unicode_ci 保持一致,避免 UNION 报 collation 冲突。 -->
+        SELECT
+            'BUILD' COLLATE utf8mb4_unicode_ci AS task_type,
+            id AS ref_id,
+            task_no AS identifier,
+            application_name,
+            environment_name,
+            status,
+            create_time,
+            duration_seconds,
+            failure_reason,
+            CAST(NULL AS CHAR) COLLATE utf8mb4_unicode_ci AS rollback_from_version,
+            branch_name AS remark
+        FROM build_task
+        WHERE delete_flag = 0
+        UNION ALL
+        SELECT
+            COALESCE(task_type, 'DEPLOY' COLLATE utf8mb4_unicode_ci) AS task_type,
+            id AS ref_id,
+            version_no AS identifier,
+            application_name,
+            environment_name,
+            status,
+            create_time,
+            duration_seconds,
+            failure_reason,
+            rollback_from_version,
+            content AS remark
+        FROM release_application
+        WHERE delete_flag = 0
+    </sql>
+
+    <!-- 仅异常筛选条件,分页查询与总数统计共用,保证筛选口径一致。 -->
+    <sql id="failedFilter">
+        <if test="onlyFailed">
+            WHERE status IN ('失败', '超时')
+        </if>
+    </sql>
+
+    <!-- 最近任务:两类任务在数据库侧按创建时间统一排序,再按页截取。 -->
+    <select id="selectRecentTasks" resultType="com.laosuye.verflow.modules.dashboard.dto.DashboardRecentTask">
+        SELECT * FROM (
+            <include refid="recentTaskUnion" />
+        ) t
+        <include refid="failedFilter" />
+        ORDER BY create_time DESC, ref_id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <!-- 任务总数:与列表使用相同的合并结果与筛选条件。 -->
+    <select id="countRecentTasks" resultType="long">
+        SELECT COUNT(*) FROM (
+            <include refid="recentTaskUnion" />
+        ) t
+        <include refid="failedFilter" />
+    </select>
+
+    <!--
+        应用版本矩阵:先按应用+环境取最近一次成功发布,再按应用取该应用最近一次成功发布。
+        排名只比较同一应用,避免不同应用版本号互相误判为落后;仅保留启用环境的部署组合。
+    -->
+    <select id="selectApplicationVersions" resultType="com.laosuye.verflow.modules.dashboard.dto.DashboardApplicationVersion">
+        WITH success_records AS (
+            SELECT
+                id,
+                application_id,
+                application_name,
+                environment_id,
+                version_no,
+                create_time,
+                ROW_NUMBER() OVER (PARTITION BY application_id, environment_id ORDER BY create_time DESC, id DESC) AS pair_rn,
+                ROW_NUMBER() OVER (PARTITION BY application_id ORDER BY create_time DESC, id DESC) AS app_rn
+            FROM release_application
+            WHERE delete_flag = 0 AND status = '成功'
+        )
+        SELECT
+            s.application_id AS application_id,
+            s.application_name AS application_name,
+            e.id AS environment_id,
+            e.environment_name AS environment_name,
+            s.version_no AS version_no,
+            s.create_time AS last_release_time,
+            CASE WHEN s.version_no &lt;&gt; a.version_no THEN 1 ELSE 0 END AS behind_latest
+        FROM success_records s
+        JOIN environment e ON e.id = s.environment_id AND e.status = 1 AND e.delete_flag = 0
+        JOIN success_records a ON a.application_id = s.application_id AND a.app_rn = 1
+        WHERE s.pair_rn = 1
+        ORDER BY s.application_id, e.id
+    </select>
+
+    <!-- 近 7 天按日聚合;字面量显式指定排序规则,与业务表保持一致。 -->
+    <select id="selectTrendStats" resultType="com.laosuye.verflow.modules.dashboard.dto.DashboardTrendRow">
+        SELECT
+            DATE(create_time) AS stat_date,
+            SUM(CASE WHEN source = 'BUILD' THEN 1 ELSE 0 END) AS build_count,
+            SUM(CASE WHEN source = 'RELEASE' THEN 1 ELSE 0 END) AS release_count,
+            SUM(CASE WHEN source = 'RELEASE' AND status = '成功' THEN 1 ELSE 0 END) AS success_count,
+            SUM(CASE WHEN source = 'RELEASE' AND status IN ('成功', '失败', '超时') THEN 1 ELSE 0 END) AS finished_count
+        FROM (
+            SELECT 'BUILD' COLLATE utf8mb4_unicode_ci AS source, status, create_time
+            FROM build_task
+            WHERE delete_flag = 0
+            UNION ALL
+            SELECT 'RELEASE' COLLATE utf8mb4_unicode_ci AS source, status, create_time
+            FROM release_application
+            WHERE delete_flag = 0
+        ) t
+        WHERE create_time &gt;= #{startTime} AND create_time &lt; #{endTime}
+        GROUP BY DATE(create_time)
+        ORDER BY stat_date
+    </select>
+</mapper>

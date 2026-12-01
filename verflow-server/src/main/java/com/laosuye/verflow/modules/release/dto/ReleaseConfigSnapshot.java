@@ -1,0 +1,29 @@
+package com.laosuye.verflow.modules.release.dto;
+
+import java.util.List;
+
+/**
+ * 发布配置快照,写入 release_application.deployment_config_snapshot_json。
+ * 快照只包含发布规则与受控参数,不包含 SSH 凭证、私钥或 Token。
+ *
+ * @param deploymentConfigId 发布配置主键
+ * @param configName 发布配置名称
+ * @param applicationId 应用主键
+ * @param applicationName 应用名称
+ * @param applicationType 应用类型
+ * @param environmentId 环境主键
+ * @param environmentName 环境名称
+ * @param hostGroupId 发布主机组主键
+ * @param hostGroupName 发布主机组名称
+ * @param databaseConfigId 关联数据库配置主键，未关联时为空
+ * @param databaseConfigName 关联数据库配置名称快照
+ * @param deploymentMode 发布方式
+ * @param maxParallelism 最大并行主机数
+ * @param variables 受控参数快照
+ * @author laosuye
+ */
+public record ReleaseConfigSnapshot(Long deploymentConfigId, String configName, Long applicationId,
+        String applicationName, String applicationType, Long environmentId, String environmentName, Long hostGroupId,
+        String hostGroupName, Long databaseConfigId, String databaseConfigName,
+        String deploymentMode, Integer maxParallelism, List<ReleaseConfigVariableSnapshot> variables) {
+}

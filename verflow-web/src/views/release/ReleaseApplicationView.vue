@@ -1,0 +1,414 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Document, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { getRequestErrorMessage } from '@/api/http'
+import { fetchApplications } from '@/api/application'
+import type { Application } from '@/api/application'
+import { fetchEnvironments } from '@/api/environment'
+import type { Environment } from '@/api/environment'
+import {
+  deleteReleaseApplication,
+  executeReleaseApplication,
+  fetchReleaseApplications,
+  rollbackReleaseApplication,
+} from '@/api/release'
+import type { ReleaseApplication } from '@/api/release'
+import { formatDateTime, formatFileSize, shortVersion } from '@/utils/format'
+import ReleaseConfirmDialog from './ReleaseConfirmDialog.vue'
+import ReleaseLogDrawer from './ReleaseLogDrawer.vue'
+
+/**
+ * 发布申请列表页,提供筛选、分页、新建入口、编辑、一键执行、日志回看与删除。
+ * 编辑复用新建表单页并回显原申请快照;执行前二次确认发布包与目标主机,
+ * 执行后跳转到独立进度页查看步骤、主机状态与日志;删除会同时清理相关产物。
+ *
+ * @author laosuye
+ */
+const router = useRouter()
+const route = useRoute()
+
+/** 状态筛选选项,与后端统一任务状态保持一致。 */
+const STATUS_OPTIONS = ['待排队', '执行中', '成功', '失败', '已取消', '超时']
+
+/** 列表加载状态。 */
+const loading = ref(false)
+/** 当前正在发起执行的申请主键,用于按钮防重复点击。 */
+const executingId = ref<number | null>(null)
+/** 当前正在删除的申请主键,用于按钮防重复点击。 */
+const deletingId = ref<number | null>(null)
+/** 日志抽屉可见状态。 */
+const logVisible = ref(false)
+/** 当前查看日志的发布申请。 */
+const logRecord = ref<ReleaseApplication | null>(null)
+/** 发布前确认弹窗可见状态。 */
+const confirmVisible = ref(false)
+/** 当前等待确认发布的申请。 */
+const confirmRecord = ref<ReleaseApplication | null>(null)
+/** 当前页数据。 */
+const records = ref<ReleaseApplication[]>([])
+/** 数据总条数。 */
+const total = ref(0)
+/** 当前页码。 */
+const pageNo = ref(1)
+/** 每页数量。 */
+const pageSize = ref(10)
+/** 可选应用。 */
+const applications = ref<Application[]>([])
+/** 可选环境。 */
+const environments = ref<Environment[]>([])
+/** 筛选条件。 */
+const filters = reactive<{ applicationId: number | null; environmentId: number | null; status: string | null }>({
+  applicationId: null,
+  environmentId: null,
+  status: null,
+})
+
+onMounted(async () => {
+  // 看板版本矩阵跳转时带 applicationId/environmentId,进入列表直接按该部署组合筛选。
+  const appId = Number(route.query.applicationId)
+  if (Number.isFinite(appId) && appId > 0) filters.applicationId = appId
+  const envId = Number(route.query.environmentId)
+  if (Number.isFinite(envId) && envId > 0) filters.environmentId = envId
+  await Promise.all([loadOptions(), loadApplications()])
+})
+
+/** 加载筛选用的应用与环境下拉数据。 */
+async function loadOptions(): Promise<void> {
+  try {
+    const [applicationPage, environmentPage] = await Promise.all([
+      fetchApplications('', 1, 100),
+      fetchEnvironments('', 1, 100),
+    ])
+    applications.value = applicationPage.records
+    environments.value = environmentPage.records
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '加载筛选条件失败'))
+  }
+}
+
+/** 按当前筛选条件加载发布申请列表。 */
+async function loadApplications(): Promise<void> {
+  loading.value = true
+  try {
+    const page = await fetchReleaseApplications(
+      filters.applicationId ?? undefined,
+      filters.environmentId ?? undefined,
+      filters.status ?? undefined,
+      pageNo.value,
+      pageSize.value,
+    )
+    records.value = page.records
+    total.value = page.total
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '加载发布申请失败'))
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 查询时回到第一页。 */
+function search(): void {
+  pageNo.value = 1
+  void loadApplications()
+}
+
+/** 重置筛选条件并重新查询。 */
+function resetFilters(): void {
+  filters.applicationId = null
+  filters.environmentId = null
+  filters.status = null
+  search()
+}
+
+/** 跳转到新建发布申请页面。 */
+function goCreate(): void {
+  void router.push({ name: 'release-application-create' })
+}
+
+/** 打开发布前确认弹窗：展示申请快照，确认后才真正发起执行。 */
+function openConfirm(record: ReleaseApplication): void {
+  if (executingId.value !== null) return
+  confirmRecord.value = record
+  confirmVisible.value = true
+}
+
+/** 跳转到发布申请编辑页:复用新建表单,按申请 ID 回显全部快照。 */
+function goEdit(record: ReleaseApplication): void {
+  void router.push({ name: 'release-application-edit', params: { id: record.id } })
+}
+
+/** 确认弹窗点击"开始发布"后真正发起执行并跳转进度页。 */
+async function execute(): Promise<void> {
+  const record = confirmRecord.value
+  if (!record || executingId.value !== null) return
+  executingId.value = record.id
+  confirmVisible.value = false
+  try {
+    await executeReleaseApplication(record.id)
+    ElMessage.success('已发起发布，正在跳转执行进度')
+    void router.push({ name: 'release-application-execution', params: { id: record.id } })
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '发起发布执行失败'))
+    await loadApplications()
+  } finally {
+    executingId.value = null
+    confirmRecord.value = null
+  }
+}
+
+/** 打开执行进度页，终态也可用于查看日志和失败原因。 */
+function viewExecution(record: ReleaseApplication): void {
+  void router.push({ name: 'release-application-execution', params: { id: record.id } })
+}
+
+/** 当前正在回滚的申请主键,用于按钮防重复点击。 */
+const rollingBackId = ref<number | null>(null)
+
+/**
+ * 回滚到该版本:重新部署该记录使用的发布包。
+ * 后端会生成一条新的发布记录并沿用历史快照,这里随后发起执行并跳转进度页。
+ */
+async function rollback(record: ReleaseApplication): Promise<void> {
+  if (rollingBackId.value !== null) return
+  try {
+    await ElMessageBox.confirm(
+      `将把 ${record.versionNo} 使用的发布包重新部署到 ${record.environmentName} 环境的 ${formatHostScope(record)}。\n`
+        + '回滚会执行一次完整发布流程：先备份当前版本，再替换文件、重启并做健康检查。',
+      `确认回滚至 ${record.versionNo}`,
+      { type: 'warning', confirmButtonText: '开始回滚', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  rollingBackId.value = record.id
+  let created: ReleaseApplication | null = null
+  try {
+    created = await rollbackReleaseApplication(record.id)
+    await executeReleaseApplication(created.id)
+    ElMessage.success(`已发起回滚，新版本 ${created.versionNo}`)
+    void router.push({ name: 'release-application-execution', params: { id: created.id } })
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '回滚失败'))
+    // 回滚记录已生成但执行未发起时同样跳转,便于在执行页手动重试
+    if (created) void router.push({ name: 'release-application-execution', params: { id: created.id } })
+    else await loadApplications()
+  } finally {
+    rollingBackId.value = null
+  }
+}
+
+/** 打开日志详情抽屉，成功、失败、取消后都可以回看当时的完整日志。 */
+function openLog(record: ReleaseApplication): void {
+  logRecord.value = record
+  logVisible.value = true
+}
+
+/** 删除发布记录，确认后清理执行日志、上传包与在线打包任务及其制品。 */
+async function remove(record: ReleaseApplication): Promise<void> {
+  if (deletingId.value !== null) return
+  try {
+    await ElMessageBox.confirm(
+      `删除后将同时清理该记录的执行日志、上传的发布包，以及在线打包产生的构建任务与制品文件，且不可恢复。\n`
+        + `版本：${record.versionNo}，发布包：${formatPackageName(record)}。是否继续？`,
+      '确认删除发布记录',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        customClass: 'release-delete-confirm',
+      },
+    )
+  } catch {
+    return
+  }
+  deletingId.value = record.id
+  try {
+    await deleteReleaseApplication(record.id)
+    ElMessage.success('发布记录及其产物已删除')
+    if (logRecord.value?.id === record.id) logVisible.value = false
+    if (records.value.length === 1 && pageNo.value > 1) pageNo.value -= 1
+    await loadApplications()
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '删除发布记录失败'))
+  } finally {
+    deletingId.value = null
+  }
+}
+
+/** 发布范围摘要展示文案。 */
+function formatHostScope(record: ReleaseApplication): string {
+  if (record.hostCount === 1 && record.hosts.length === 1) return record.hosts[0].hostAddress
+  if (record.hostCount > 1) return `${record.hostCount} 台主机`
+  return '-'
+}
+
+/** 发布包名称展示,在线打包来源在建包前只保存分支快照。 */
+function formatPackageName(record: ReleaseApplication): string {
+  if (record.packageName) return record.packageName
+  return record.packageSourceType === 'ONLINE_BUILD' ? '在线打包(待构建)' : '-'
+}
+
+/** 发布包补充信息,展示来源类型、文件大小或在线打包的分支与提交快照。 */
+function formatPackageMeta(record: ReleaseApplication): string {
+  if (record.packageSourceType === 'ONLINE_BUILD') {
+    const parts: string[] = []
+    if (record.branchName) parts.push(`分支 ${record.branchName}`)
+    if (record.commitId) parts.push(`提交 ${record.commitId.slice(0, 12)}`)
+    return parts.length > 0 ? parts.join(' · ') : record.packageSourceLabel
+  }
+  // 回滚不重新打包,沿用目标版本那份受控文件,直接说明来源比"历史包"更清楚
+  if (record.taskType === 'ROLLBACK') {
+    return `沿用 ${shortVersion(record.rollbackFromVersion, record.versionNo)} 的包 · ${formatFileSize(record.packageSize)}`
+  }
+  return `${record.packageSourceLabel} · ${formatFileSize(record.packageSize)}`
+}
+
+/** 状态标签样式。 */
+function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info' | 'primary' {
+  if (status === '成功') return 'success'
+  if (status === '失败') return 'danger'
+  if (status === '执行中') return 'primary'
+  if (status === '待排队') return 'warning'
+  return 'info'
+}
+</script>
+
+<template>
+  <main class="release-workspace">
+    <header class="workspace-header">
+      <div>
+        <h1>发布申请</h1>
+        <p>每次发布可上传新包或复用历史包,选择配置后确认执行范围与节奏。</p>
+      </div>
+      <el-button type="primary" :icon="Plus" @click="goCreate">新建发布</el-button>
+    </header>
+    <section v-loading="loading" class="workspace-panel">
+      <div class="filters">
+        <el-select v-model="filters.applicationId" class="filter-item" clearable placeholder="全部应用">
+          <el-option
+            v-for="application in applications"
+            :key="application.id"
+            :label="application.applicationName"
+            :value="application.id"
+          />
+        </el-select>
+        <el-select v-model="filters.environmentId" class="filter-item" clearable placeholder="全部环境">
+          <el-option
+            v-for="environment in environments"
+            :key="environment.id"
+            :label="environment.environmentName"
+            :value="environment.id"
+          />
+        </el-select>
+        <el-select v-model="filters.status" class="filter-item" clearable placeholder="全部状态">
+          <el-option v-for="status in STATUS_OPTIONS" :key="status" :label="status" :value="status" />
+        </el-select>
+        <el-button type="primary" :icon="Search" @click="search">查询</el-button>
+        <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+      </div>
+      <el-table :data="records" empty-text="暂无发布申请,点击右上角新建发布创建第一条申请">
+        <el-table-column label="版本" width="120">
+          <template #default="{ row }">
+            <span class="version-no">{{ row.versionNo }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="deploymentConfigName" label="发布配置" min-width="160" />
+        <el-table-column prop="applicationName" label="应用" min-width="140" />
+        <el-table-column prop="environmentName" label="环境" width="110" />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusTagType(row.status)">{{ row.statusLabel }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="发布范围" min-width="180">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.hostCount > 1" placement="top">
+              <template #content>
+                <div v-for="host in row.hosts" :key="host.hostId">
+                  {{ host.hostName }} {{ host.hostAddress }}:{{ host.sshPort }}
+                </div>
+              </template>
+              <span class="host-summary">{{ formatHostScope(row) }}</span>
+            </el-tooltip>
+            <span v-else>{{ formatHostScope(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="发布包" min-width="240">
+          <template #default="{ row }">
+            <div class="package-cell">
+              <span class="package-name">{{ formatPackageName(row) }}</span>
+              <span class="package-meta">{{ formatPackageMeta(row) }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="description" label="发布说明" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="operatorName" label="操作人" width="100" show-overflow-tooltip />
+        <el-table-column label="操作" width="310" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              v-if="row.status === '待排队'"
+              link
+              type="primary"
+              @click="goEdit(row)"
+            >编辑</el-button>
+            <el-button
+              v-if="row.status === '待排队'"
+              link
+              type="primary"
+              :loading="executingId === row.id"
+              @click="openConfirm(row)"
+            >执行</el-button>
+            <el-button v-else link type="primary" @click="viewExecution(row)">查看</el-button>
+            <el-button v-if="row.hasLog" link type="primary" :icon="Document" @click="openLog(row)">日志</el-button>
+            <!-- 每条成功记录都是一个可以回去的版本:回滚到本记录就是新建一条用本记录包的发布 -->
+            <el-button
+              v-if="row.status === '成功'"
+              link
+              type="warning"
+              :loading="rollingBackId === row.id"
+              @click="rollback(row)"
+            >回滚</el-button>
+            <el-button
+              link
+              type="danger"
+              :icon="Delete"
+              :loading="deletingId === row.id"
+              :disabled="row.status === '执行中'"
+              @click="remove(row)"
+            >删除</el-button>
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="170">
+          <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
+        </el-table-column>
+      </el-table>
+      <div class="pagination">
+        <el-pagination
+          v-model:current-page="pageNo"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @change="loadApplications"
+        />
+      </div>
+    </section>
+
+    <ReleaseConfirmDialog
+      v-model="confirmVisible"
+      :record="confirmRecord"
+      :loading="executingId !== null"
+      @confirm="execute"
+      @cancel="confirmRecord = null"
+    />
+
+    <ReleaseLogDrawer v-model="logVisible" :record="logRecord" />
+  </main>
+</template>
+
+<style scoped>
+.release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
+@media (max-width: 900px) { .release-workspace { padding: 20px 16px 28px; } .workspace-header { flex-direction: column; } .filter-item { width: 100%; } }
+</style>

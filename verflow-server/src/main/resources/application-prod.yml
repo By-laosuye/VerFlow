@@ -1,0 +1,29 @@
+# 作者：laosuye
+# 生产环境在控制台输出之外，额外将日志写入部署环境指定的受控目录。
+spring:
+  datasource:
+    # 生产连接信息必须由部署环境注入，禁止回退至开发环境默认值。
+    url: ${VERFLOW_DB_URL}
+    username: ${VERFLOW_DB_USERNAME}
+    password: ${VERFLOW_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${VERFLOW_REDIS_HOST}
+      port: ${VERFLOW_REDIS_PORT}
+      password: ${VERFLOW_REDIS_PASSWORD}
+      database: ${VERFLOW_REDIS_DATABASE}
+      timeout: ${VERFLOW_REDIS_TIMEOUT:3s}
+logging:
+  file:
+    name: ${VERFLOW_LOG_ROOT:./runtime/logs}/verflow-server.log
+  pattern:
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId}] %logger{40} - %msg%n"
+  logback:
+    rollingpolicy:
+      # 按天且单文件达到 50MB 时滚动，压缩历史文件以控制磁盘占用。
+      file-name-pattern: ${VERFLOW_LOG_ROOT:./runtime/logs}/verflow-server.%d{yyyy-MM-dd}.%i.log.gz
+      max-file-size: 50MB
+      max-history: 30
+      total-size-cap: 2GB
+      clean-history-on-start: false

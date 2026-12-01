@@ -1,0 +1,73 @@
+# 作者：laosuye
+# 公共运行配置；敏感配置应优先由环境变量注入。
+server:
+  port: ${VERFLOW_SERVER_PORT:8099}
+  servlet:
+    context-path: /verflow
+
+spring:
+  application:
+    name: verflow-server
+  profiles:
+    # 未显式设置 SPRING_PROFILES_ACTIVE 时使用开发环境配置。
+    default: dev
+  servlet:
+    multipart:
+      # Spring Boot 默认单文件 1MB、单请求 10MB，会导致百 MB 级发布包在业务校验前
+      # 就被 MaxUploadSizeExceededException 拦截。这里放宽到 1GB，实际业务上限由
+      # system_config 的 RELEASE_PACKAGE_MAX_SIZE_MB 控制（默认 512MB），报错更明确。
+      max-file-size: 1024MB
+      max-request-size: 1024MB
+  datasource:
+    # 连接池参数显式声明，避免依赖 Hikari 默认值（默认 connectionTimeout=30s、maxLifetime=30min、
+    # 无保活）导致：链路闪断后池中连接全部失效，请求要卡满 30 秒才报
+    # “No operations allowed after connection closed”，表现为登录等接口 500。
+    hikari:
+      pool-name: verflow-pool
+      # 常驻连接数不宜过高，公网数据库的空闲长连接最容易被 NAT/防火墙静默回收。
+      minimum-idle: ${VERFLOW_DB_POOL_MIN_IDLE:2}
+      maximum-pool-size: ${VERFLOW_DB_POOL_MAX_SIZE:10}
+      # 拿不到可用连接时快速失败（默认 30s 会让前端一直转圈后才报错）。
+      connection-timeout: ${VERFLOW_DB_CONNECTION_TIMEOUT:8000}
+      validation-timeout: ${VERFLOW_DB_VALIDATION_TIMEOUT:3000}
+      idle-timeout: 300000
+      # 短于任何常见 NAT/服务端空闲回收时间，主动淘汰可能已被对端关闭的连接。
+      max-lifetime: ${VERFLOW_DB_MAX_LIFETIME:1200000}
+      # 每分钟探活一次，静默断链可在 1 分钟内被发现并替换。
+      keepalive-time: 60000
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+verflow:
+  task:
+    core-pool-size: ${VERFLOW_TASK_CORE_POOL_SIZE:2}
+    max-pool-size: ${VERFLOW_TASK_MAX_POOL_SIZE:4}
+    queue-capacity: ${VERFLOW_TASK_QUEUE_CAPACITY:50}
+  storage:
+    # 目录由部署环境指定，禁止在业务代码和模板中硬编码。
+    work-root: ${VERFLOW_WORK_ROOT:./runtime/work}
+    artifact-root: ${VERFLOW_ARTIFACT_ROOT:./runtime/artifacts}
+    log-root: ${VERFLOW_LOG_ROOT:./runtime/logs}
+    backup-root: ${VERFLOW_BACKUP_ROOT:./runtime/backups}
+  auth:
+    jwt-secret: ${VERFLOW_JWT_SECRET:saddwfefaffwfewerewcsfewfsfcdzfcz}
+    access-token-expire-seconds: ${VERFLOW_JWT_EXPIRE_SECONDS:7200}
+  host:
+    secret-key: ${VERFLOW_HOST_SECRET_KEY:icnwiofnwhjbfuyfboqbdhqgboojdsasndwhbd}
+  git:
+    # Git 凭证加密密钥由开发和生产部署环境分别注入，禁止写入代码库或默认值。
+    secret-key: ${VERFLOW_GIT_SECRET_KEY:xifbewhjfviadxjnlasndqwdomkcnhfvdqdw}
+
+# 默认仅输出到控制台；生产环境在 application-prod.yml 中额外配置文件滚动策略。
+logging:
+  level:
+    root: INFO
+    com.laosuye.verflow: INFO
+    org.springframework: WARN
+    org.springframework.security: WARN
+    com.baomidou.mybatisplus: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId}] %logger{40} - %msg%n"
