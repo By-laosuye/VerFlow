@@ -1295,9 +1295,14 @@ class Panel(tk.Tk):
         env["PATH"] = os.path.join(self.java_home, "bin") + os.pathsep + env.get("PATH", "")
 
         jar = self._find_jar()
+        rebuild_reason = ""
         if jar is None:
-            self._post("state", "backend", "STARTING", "首次构建中")
-            self._post("event", "未找到 jar，正在执行 mvn -DskipTests package")
+            rebuild_reason = "未找到 jar，正在执行 mvn -DskipTests package"
+        elif self._sources_newer_than_jar(jar):
+            rebuild_reason = "源码有更新，正在重新构建后端"
+        if rebuild_reason:
+            self._post("state", "backend", "STARTING", "构建中")
+            self._post("event", rebuild_reason)
             if not self._build_backend(env):
                 self._post("state", "backend", "FAILED", "构建失败")
                 self._post("event", "构建失败，详见后端日志")
@@ -1322,6 +1327,27 @@ class Panel(tk.Tk):
         if not jars:
             return None
         return max(jars, key=lambda p: p.stat().st_mtime)
+
+    def _sources_newer_than_jar(self, jar: Path) -> bool:
+        """判断源码或 pom 是否比 jar 新。
+
+        面板原本只在缺少 jar 时才构建，改完代码点“一键启动”会继续跑旧包，
+        导致新接口 404 且没有任何提示。这里按修改时间判断，源码有改动就重新构建。
+        """
+        try:
+            jar_mtime = jar.stat().st_mtime
+        except OSError:
+            return True
+        watched = [SERVER_DIR / "pom.xml"]
+        watched.extend(SERVER_DIR.glob("src/main/java/**/*.java"))
+        watched.extend(SERVER_DIR.glob("src/main/resources/**/*"))
+        for path in watched:
+            try:
+                if path.is_file() and path.stat().st_mtime > jar_mtime:
+                    return True
+            except OSError:
+                continue
+        return False
 
     def _build_backend(self, env: dict) -> bool:
         mvn = shutil.which("mvn")
