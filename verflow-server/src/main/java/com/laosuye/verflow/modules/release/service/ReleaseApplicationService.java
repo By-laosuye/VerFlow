@@ -955,7 +955,9 @@ public class ReleaseApplicationService {
         return new ReleaseConfigSnapshot(config.id(), config.configName(), config.applicationId(),
                 config.applicationName(), config.applicationType(), config.environmentId(), config.environmentName(),
                 config.hostGroupId(), config.hostGroupName(), config.databaseConfigId(), config.databaseConfigName(),
-                config.deploymentMode(), config.maxParallelism(), variables);
+                config.deploymentMode(), config.maxParallelism(), variables,
+                config.scriptMode() == null ? 0 : config.scriptMode(), config.startScriptContent(),
+                config.stopScriptContent());
     }
 
     /** 批量加载发布申请的主机快照,避免逐条查询。 */

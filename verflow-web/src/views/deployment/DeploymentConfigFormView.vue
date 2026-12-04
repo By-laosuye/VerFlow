@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, QuestionFilled } from "@element-plus/icons-vue";
+import { ArrowLeft, QuestionFilled, Setting } from "@element-plus/icons-vue";
 import { ElMessage, type FormInstance, type FormRules } from "element-plus";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -12,6 +12,7 @@ import {
   updateDeploymentConfig,
   type DeploymentConfigPayload,
   type DeploymentConfigVariable,
+  type DeploymentScriptConfig,
   type DeploymentVariableType,
 } from "@/api/deployment";
 import { fetchEnvironments, type Environment } from "@/api/environment";
@@ -21,6 +22,7 @@ import {
   type Host,
   type HostGroup,
 } from "@/api/host";
+import DeploymentScriptDialog from "./DeploymentScriptDialog.vue";
 
 /** 发布配置独立编辑页，集中维护受控部署参数和健康检查规则。 */
 const route = useRoute();
@@ -37,6 +39,10 @@ const previewing = ref(false);
 const formRef = ref<FormInstance>();
 const previewSummary = ref("");
 const healthCheckEnabled = ref(false);
+/** 脚本配置弹框显隐。 */
+const scriptDialogVisible = ref(false);
+/** 配置里已保存的启动脚本，只用于弹框回显，避免「只是看了一眼」就变成手动覆盖。 */
+const savedScriptContent = ref("");
 const form = reactive<DeploymentConfigPayload>({
   configName: "",
   applicationId: null,
@@ -48,6 +54,9 @@ const form = reactive<DeploymentConfigPayload>({
   maxParallelism: 1,
   status: 1,
   remark: "",
+  scriptMode: 0,
+  scriptConfig: null,
+  startScriptContent: null,
   variables: [],
 });
 const selectedApplication = computed(() =>
@@ -55,6 +64,28 @@ const selectedApplication = computed(() =>
 );
 const isZip = computed(
   () => selectedApplication.value?.applicationType === "ZIP",
+);
+const isWar = computed(
+  () => selectedApplication.value?.applicationType === "WAR",
+);
+/** 脚本弹框只区分独立进程与外部容器两种形态，未选应用时按 JAR 展示。 */
+const scriptApplicationType = computed<"JAR" | "WAR">(() =>
+  isWar.value ? "WAR" : "JAR",
+);
+const scriptApplicationName = computed(
+  () => selectedApplication.value?.applicationName ?? "",
+);
+/** 平台生成脚本模式：开启后启动脚本由平台写入并覆盖，页面不再允许改脚本名。 */
+const platformScript = computed(() => form.scriptMode === 1);
+/** 脚本里的路径都由服务根目录推导，没填就不让进脚本配置，免得进去只能看到报错。 */
+const canConfigureScript = computed(
+  () => valueOf("serviceRoot").trim().length > 0,
+);
+/** WAR 容器模式下日志通常在容器目录，允许填绝对路径。 */
+const logPathPlaceholder = computed(() =>
+  isWar.value && platformScript.value
+    ? "可填绝对路径，例如：/opt/tomcat/logs/catalina.out"
+    : "留空表示服务根目录下的 logs/application.log",
 );
 const deploymentTitle = computed(() =>
   selectedApplication.value?.applicationType === "ZIP"
@@ -121,6 +152,7 @@ function typeVariables(zip: boolean): DeploymentConfigVariable[] {
         variable("scriptDirectory", "PATH", "", 13, "脚本目录"),
         variable("startScript", "NAME", "", 14, "启动脚本"),
         variable("logPath", "PATH", "", 15, "服务日志路径"),
+        variable("deployArtifactName", "NAME", "", 16, "部署制品固定名"),
       ];
 }
 function resetVariables(zip: boolean): void {
@@ -143,9 +175,18 @@ function displayValue(key: string, value: string | null): string {
   if (value == null) return "";
   return SERVER_DEFAULT_VALUES[key] === value ? "" : value;
 }
+/** 写入受控参数；历史配置缺少后来新增的键时按应用类型补齐，避免输入被静默丢弃。 */
 function updateValue(key: string, value: string): void {
   const item = form.variables.find((entry) => entry.variableKey === key);
-  if (item) item.plainValue = value;
+  if (item) {
+    item.plainValue = value;
+    return;
+  }
+  const templates = isZip.value
+    ? typeVariables(true)
+    : [...healthVariables(), ...typeVariables(false)];
+  const template = templates.find((entry) => entry.variableKey === key);
+  if (template) form.variables.push({ ...template, plainValue: value });
 }
 /** 将字符串变量转换为数字输入框可识别的值，留空时不展示默认数字。 */
 function numberValue(key: string): number | undefined {
@@ -187,10 +228,28 @@ function changeHealthCheck(enabled: boolean): void {
     ].forEach((key) => updateValue(key, ""));
 }
 
-/** 切换应用时替换为对应类型的安全参数集合。 */
+/** 切换应用类型或新建配置时清空脚本配置：脚本形态随应用类型变化，旧参数不再适用。 */
+/**
+ * 清空脚本配置。
+ * keepMode=true 用于「编辑已启用平台生成的配置并切换应用」：参数要重置，但脚本模式在创建时已定，
+ * 不能因为换了个应用就悄悄退回手工维护。
+ */
+function resetScriptConfig(keepMode = false): void {
+  if (!keepMode) form.scriptMode = 0;
+  form.scriptConfig = null;
+  form.startScriptContent = null;
+  savedScriptContent.value = "";
+}
+
+/** 切换应用时替换为对应类型的安全参数集合，脚本配置一并重置。 */
 function changeApplication(): void {
   if (isZip.value) form.databaseConfigId = null;
-  if (!editingId.value) resetVariables(isZip.value);
+  // 参数集与脚本形态都由应用类型决定，换了应用就旧值失效：
+  // 新建与编辑一律重置，避免把一个 JAR 的启动参数带到 WAR 配置上
+  const keepScriptMode =
+    !isZip.value && Boolean(editingId.value) && form.scriptMode === 1;
+  resetVariables(isZip.value);
+  resetScriptConfig(keepScriptMode);
 }
 
 /** 加载表单依赖的应用、环境和主机组选项。 */
@@ -256,6 +315,11 @@ async function preview(): Promise<void> {
 async function save(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false);
   if (!valid) return;
+  // 平台生成模式下参数是渲染脚本的输入，缺了会渲染失败，提前拦住给出明确提示
+  if (!isZip.value && form.scriptMode === 1 && !form.scriptConfig) {
+    ElMessage.warning("请先点「脚本配置」完成启动脚本参数设置");
+    return;
+  }
   saving.value = true;
   try {
     if (editingId.value) await updateDeploymentConfig(editingId.value, form);
@@ -291,6 +355,12 @@ async function initialize(): Promise<void> {
             })),
       });
       form.hostIds = config.hosts.map((host) => host.id);
+      // 脚本模式与参数以配置详情为准，历史配置无该字段时按手工维护处理
+      form.scriptMode = config.scriptMode === 1 ? 1 : 0;
+      form.scriptConfig = config.scriptConfig ?? null;
+      // 已保存的脚本只用于弹框回显；用户没动脚本时提交空值，保存时仍按参数重新渲染
+      savedScriptContent.value = config.startScriptContent ?? "";
+      form.startScriptContent = null;
       healthCheckEnabled.value = config.applicationType !== "ZIP" && Boolean(
         config.variables.find(
           (variable) => variable.variableKey === "healthProtocol",
@@ -299,6 +369,7 @@ async function initialize(): Promise<void> {
       if (healthCheckEnabled.value) fillHealthRetryDefaults();
     } else {
       resetVariables(true);
+      resetScriptConfig();
     }
   } catch {
     ElMessage.error("发布配置初始化失败");
@@ -311,6 +382,21 @@ watch(
   () => form.deploymentMode,
   (value) => {
     if (value === "SERIAL") form.maxParallelism = 1;
+  },
+);
+/** 切到平台生成前记下的手工脚本名，切回手工维护时恢复，省得用户重新手填。 */
+const manualStartScript = ref("");
+/** 平台生成脚本固定写入 start.sh，开启时清空历史自定义脚本名，避免写入位置与执行位置不一致。 */
+watch(
+  () => form.scriptMode,
+  (value, previous) => {
+    if (value === 1) {
+      manualStartScript.value = valueOf("startScript");
+      updateValue("startScript", "");
+      return;
+    }
+    // 从平台生成切回手工维护：恢复原来的脚本名；原来就没有值时保持为空，由页面提示用户填写
+    if (previous === 1) updateValue("startScript", manualStartScript.value);
   },
 );
 onMounted(initialize);
@@ -489,19 +575,64 @@ onMounted(initialize);
                 updateValue('scriptDirectory', $event)
               " /></el-form-item
           ><el-form-item
-            ><template #label><span class="label-with-help">启动脚本<el-tooltip content="发布完成后执行的启动脚本；脚本应自行处理停止旧进程再启动，留空默认使用服务根目录下的 start.sh。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template><el-input
-              :model-value="valueOf('startScript')"
-              placeholder="留空表示服务根目录下的 start.sh"
+            ><template #label><span class="label-with-help">部署制品名<el-tooltip content="制品替换后在部署目录中的固定文件名，例如 audit-service.jar；留空则沿用带版本号的包名。WAR 应用建议固定填写，Tomcat 的访问路径由该文件名决定，不固定会导致每次发布生成新的 context。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template><el-input
+              :model-value="valueOf('deployArtifactName')"
+              :placeholder="
+                isWar ? '建议填写，例如：audit.war' : '可选，例如：audit-service.jar'
+              "
               @update:model-value="
-                updateValue('startScript', $event)
+                updateValue('deployArtifactName', $event)
               " /></el-form-item
           ><el-form-item
-            ><template #label><span class="label-with-help">日志路径<el-tooltip content="服务运行日志的相对路径，仅用于后续发布结果定位，留空默认使用 logs/application.log；上级目录不存在时由平台创建。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template><el-input
+            ><template #label><span class="label-with-help">日志路径<el-tooltip content="服务运行日志路径。启用平台生成脚本时，这个路径会写进启动脚本，由脚本自己把输出（含 JVM 标准输出与错误输出）重定向到该文件；平台执行时不再另外指定日志。留空默认使用 logs/application.log，上级目录不存在时由脚本创建。改了路径要重新生成脚本。WAR 外部容器模式下可填容器日志的绝对路径。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template><el-input
               :model-value="valueOf('logPath')"
-              placeholder="留空表示服务根目录下的 logs/application.log"
+              :placeholder="logPathPlaceholder"
               @update:model-value="
                 updateValue('logPath', $event)
-              " /></el-form-item></template
+              " /></el-form-item
+          ><el-form-item
+            ><template #label><span class="label-with-help">启动脚本<el-tooltip content="发布完成后执行的启动脚本；手工维护模式下脚本由运维放在目标主机，平台只负责执行；平台生成模式下由平台写入并每次发布覆盖。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template>
+            <div class="script-row">
+              <el-input
+                :model-value="valueOf('startScript')"
+                :disabled="platformScript"
+                :placeholder="
+                  platformScript
+                    ? '平台生成固定为 start.sh'
+                    : '留空表示服务根目录下的 start.sh'
+                "
+                @update:model-value="updateValue('startScript', $event)"
+              />
+              <el-tooltip
+                :disabled="canConfigureScript"
+                content="请先填写服务根目录，脚本里的路径由它推导"
+                placement="top"
+              >
+                <span class="script-config-wrap">
+                  <el-button
+                    v-if="!editingId || platformScript"
+                    :icon="Setting"
+                    :disabled="!canConfigureScript"
+                    @click="scriptDialogVisible = true"
+                    >脚本配置</el-button
+                  >
+                </span>
+              </el-tooltip>
+            </div>
+            <p v-if="platformScript && editingId" class="field-tip">
+              已启用平台生成：每次发布会覆盖脚本目录下的 start.sh，手工改动会丢失。脚本模式在创建时已确定，要换成自己写的脚本请新建一份配置。
+            </p>
+            <p v-else-if="platformScript" class="field-tip">
+              已启用平台生成：每次发布会覆盖脚本目录下的 start.sh，手工改动会丢失。不想用可以点「脚本配置 → 改回手工维护」。
+            </p>
+            <p v-else-if="!editingId" class="field-tip">
+              未使用平台生成：脚本由你自己放到目标主机，这里只填脚本名。想由平台生成脚本，点「脚本配置」。
+            </p>
+            <p v-else class="field-tip warn">
+              手工维护：脚本需自行放到目标主机。留空会执行脚本目录下的 start.sh ——
+              若这个文件是平台生成模式留下的，跑的还是它的旧内容，请填自己的脚本名。
+            </p>
+          </el-form-item></template
       ></el-form>
       <p v-if="isZip" class="path-hint">提示：资源目录名和临时上传目录均相对于部署根目录；发布前平台会自动创建缺失目录，完成资源替换后清理临时文件。</p><p v-else class="path-hint">提示：上传目录、部署目录、脚本目录和日志路径均相对于服务根目录；留空时使用对应默认位置。发布前平台会自动创建缺失目录。</p>
     </section>
@@ -626,6 +757,21 @@ onMounted(initialize);
         >保存</el-button
       >
     </footer>
+    <DeploymentScriptDialog
+      v-if="!isZip"
+      v-model="scriptDialogVisible"
+      v-model:script-mode="form.scriptMode"
+      v-model:script-config="form.scriptConfig"
+      v-model:script-content="form.startScriptContent"
+      :application-type="scriptApplicationType"
+      :application-name="scriptApplicationName"
+      :service-root="valueOf('serviceRoot')"
+      :deploy-directory="valueOf('deployDirectory')"
+      :log-path="valueOf('logPath')"
+      :start-script="valueOf('startScript')"
+      :saved-script="savedScriptContent"
+      :can-disable="!editingId"
+    />
   </main>
 </template>
 
@@ -666,6 +812,27 @@ onMounted(initialize);
   margin-left: 10px;
   color: #718096;
   font-size: 12px;
+}
+.script-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.script-row :deep(.el-input) {
+  flex: 1;
+}
+.script-config-wrap {
+  display: inline-flex;
+}
+.field-tip {
+  margin: 4px 0 0;
+  color: #8a94a6;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.field-tip.warn {
+  color: #d98b00;
 }
 .health-number-input { width: 136px; }
 .form-select :deep(.el-input__inner) { text-align: left; }

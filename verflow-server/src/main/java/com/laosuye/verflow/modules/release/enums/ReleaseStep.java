@@ -27,7 +27,9 @@ public enum ReleaseStep {
     BACKUP("BACKUP", "备份当前版本"),
     /** 上传发布包:通过 SFTP 上传并按 SHA-256 与文件大小校验。 */
     UPLOAD_PACKAGE("UPLOAD_PACKAGE", "上传发布包"),
-    /** 停止服务:执行脚本目录下受控的 stop.sh,脚本不存在时跳过。 */
+    /** 写入部署脚本:平台生成脚本模式下覆盖脚本目录中的 start.sh(内含先停后启),手工维护模式不展示该步骤。 */
+    WRITE_SCRIPT("WRITE_SCRIPT", "写入部署脚本"),
+    /** 停止服务:仅手工维护模式执行 stop.sh;平台生成模式已并入启动脚本,该步骤展示为跳过。 */
     STOP_SERVICE("STOP_SERVICE", "停止服务"),
     /** 解压并替换文件:ZIP 解压替换资源目录,JAR/WAR 覆盖部署目录制品。 */
     REPLACE_PACKAGE("REPLACE_PACKAGE", "解压并替换文件"),
@@ -65,8 +67,8 @@ public enum ReleaseStep {
      * @return 主机阶段全局步骤
      */
     public static List<ReleaseStep> hostSteps() {
-        return List.of(HOST_PREPARE, BACKUP, UPLOAD_PACKAGE, STOP_SERVICE, REPLACE_PACKAGE, START_SERVICE,
-                HEALTH_CHECK);
+        return List.of(HOST_PREPARE, BACKUP, UPLOAD_PACKAGE, WRITE_SCRIPT, STOP_SERVICE, REPLACE_PACKAGE,
+                START_SERVICE, HEALTH_CHECK);
     }
 
     /**
@@ -81,6 +83,7 @@ public enum ReleaseStep {
             case HOST_PRECHECK -> HOST_PREPARE;
             case BACKUP -> BACKUP;
             case UPLOAD -> UPLOAD_PACKAGE;
+            case WRITE_SCRIPT -> WRITE_SCRIPT;
             case STOP_SERVICE -> STOP_SERVICE;
             case REPLACE_PACKAGE -> REPLACE_PACKAGE;
             case START_SERVICE -> START_SERVICE;

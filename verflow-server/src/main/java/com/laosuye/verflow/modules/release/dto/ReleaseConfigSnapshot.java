@@ -20,10 +20,14 @@ import java.util.List;
  * @param deploymentMode 发布方式
  * @param maxParallelism 最大并行主机数
  * @param variables 受控参数快照
+ * @param scriptMode 启动脚本维护方式：0-手工维护，1-平台生成
+ * @param startScriptContent 本次申请固化的启动脚本内容，手工维护模式下为空
+ * @param stopScriptContent 已废弃:平台脚本改为单文件(先停后启)，新申请恒为空，仅为兼容历史快照保留
  * @author laosuye
  */
 public record ReleaseConfigSnapshot(Long deploymentConfigId, String configName, Long applicationId,
         String applicationName, String applicationType, Long environmentId, String environmentName, Long hostGroupId,
         String hostGroupName, Long databaseConfigId, String databaseConfigName,
-        String deploymentMode, Integer maxParallelism, List<ReleaseConfigVariableSnapshot> variables) {
+        String deploymentMode, Integer maxParallelism, List<ReleaseConfigVariableSnapshot> variables,
+        Integer scriptMode, String startScriptContent, String stopScriptContent) {
 }

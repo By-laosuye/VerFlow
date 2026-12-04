@@ -36,13 +36,18 @@ import java.util.regex.Pattern;
  * @param retryCount 健康检查重试次数
  * @param startupWaitSeconds 启动后采集服务日志的最长等待秒数,等待结束后再执行健康检查
  * @param maxParallelism 主机发布最大并发数,串行模式固定为 1
+ * @param scriptMode 启动脚本维护方式:0-手工维护,1-平台生成并在本步骤写入目标主机
+ * @param startScriptContent 平台生成的启动脚本内容,手工维护模式下为空
+ * @param stopScriptContent 已废弃:平台脚本改为单文件(先停后启)，新申请恒为空，仅为兼容历史快照保留
+ * @param artifactName 固定部署制品名,为空时使用本次实际发布包文件名
  * @author laosuye
  */
 public record ReleaseDeployPlan(String executionNo, String versionNo, String applicationType, String root,
         String targetPath, String uploadPath, String backupPath, String scriptPath, String startScript,
         String logFilePath, String healthProtocol, int healthPort, String healthPath,
         String healthMethod, Set<Integer> expectedStatusCodes, int healthTimeoutSeconds, int retryIntervalSeconds,
-        int retryCount, int startupWaitSeconds, int maxParallelism) {
+        int retryCount, int startupWaitSeconds, int maxParallelism, Integer scriptMode, String startScriptContent,
+        String stopScriptContent, String artifactName) {
 
     /** 远端绝对路径白名单,只允许字母、数字、点、下划线、短横线与斜杠。 */
     private static final Pattern SAFE_ABSOLUTE_PATH = Pattern.compile("^/(?:[A-Za-z0-9._-]+/?)*$");
@@ -63,6 +68,25 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
 
     /** ZIP 静态资源类型。 */
     private static final String ZIP_TYPE = "ZIP";
+
+    /** 服务日志默认相对路径,与配置页的默认值保持一致。 */
+    private static final String DEFAULT_LOG_PATH = "logs/application.log";
+
+    /**
+     * 解析服务日志的绝对路径。
+     * 配置页渲染脚本与执行阶段构建部署计划共用这一套规则,
+     * 保证页面上看到的日志路径与写进脚本的完全一致。
+     *
+     * @param serviceRoot 服务根目录绝对路径
+     * @param rawLogPath 配置里的日志路径,可为绝对路径,留空使用默认值
+     * @return 归一化后的绝对路径;服务根目录为空时返回 null
+     */
+    public static String resolveLogPath(String serviceRoot, String rawLogPath) {
+        String root = trimToEmpty(serviceRoot);
+        if (root.isEmpty()) return null;
+        String value = trimToEmpty(rawLogPath).isEmpty() ? DEFAULT_LOG_PATH : rawLogPath.trim();
+        return resolveOptionalFile(root, value);
+    }
 
     /**
      * 判断是否为 ZIP 静态资源发布。
@@ -137,13 +161,16 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
             scriptPath = resolve(root, optional(variables, "scriptDirectory", "."), "脚本目录");
             startScript = requireScriptName(optional(variables, "startScript", "start.sh"));
             // 与服务端配置默认值保持一致,保证启动输出一定落到可采集的日志文件
-            logFilePath = resolveOptionalFile(root, optional(variables, "logPath", "logs/application.log"));
+            logFilePath = resolveLogPath(root, variables.get("logPath"));
         }
         if (zip && (uploadPath.equals(targetPath) || uploadPath.startsWith(targetPath + "/"))) {
             throw new IllegalArgumentException("ZIP 发布的临时上传目录不能位于资源目录内");
         }
         String backupPath = resolve(root, BACKUP_DIRECTORY_NAME + "/" + backupName, "备份目录");
         String protocol = trimToEmpty(variables.get("healthProtocol")).toUpperCase(Locale.ROOT);
+        // 固定部署制品名:填了就按固定名落盘,避免带版本号的包名把启动脚本指向旧包、或让 WAR 生成新的 context path
+        String artifactName = normalizeArtifactName(variables.get("deployArtifactName"), applicationType);
+        Integer scriptMode = snapshot.scriptMode();
         return new ReleaseDeployPlan(executionNo, backupName, applicationType, root, targetPath, uploadPath, backupPath,
                 scriptPath, startScript, logFilePath,
                 protocol, parsePort(variables.get("healthPort")),
@@ -155,7 +182,18 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
                 parseInt(variables.get("retryIntervalSeconds"), 5, 1, 300, "健康检查重试间隔"),
                 parseInt(variables.get("retryCount"), 30, 0, 60, "健康检查重试次数"),
                 parseInt(variables.get("startupWaitSeconds"), 15, 3, 120, "启动日志等待时间"),
-                resolveParallelism(snapshot));
+                resolveParallelism(snapshot), scriptMode, snapshot.startScriptContent(),
+                snapshot.stopScriptContent(), artifactName);
+    }
+
+    /**
+     * 判断本次发布是否需要由平台写入启动脚本。
+     * 仅平台生成模式且脚本内容非空时执行,手工维护模式保持原有行为。
+     *
+     * @return 需要写入脚本时返回 true
+     */
+    public boolean platformScript() {
+        return scriptMode != null && scriptMode == 1 && startScriptContent != null && !startScriptContent.isBlank();
     }
 
     /**
@@ -218,9 +256,14 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         return "/".equals(root) ? "/" + normalizedRelative : root + "/" + normalizedRelative;
     }
 
-    /** 解析可选的日志文件路径,缺失时返回 null 表示丢弃脚本输出。 */
+    /**
+     * 解析可选的日志文件路径,缺失时返回 null 表示丢弃脚本输出。
+     * 允许绝对路径:WAR 容器模式下日志通常是容器安装目录下的 catalina.out,不在服务根目录内。
+     */
     private static String resolveOptionalFile(String root, String relative) {
-        String normalizedRelative = normalizeRelative(relative, "日志路径");
+        String trimmed = trimToEmpty(relative);
+        if (trimmed.startsWith("/")) return normalizeAbsolute(trimmed, "日志路径");
+        String normalizedRelative = normalizeRelative(trimmed, "日志路径");
         if (normalizedRelative.isEmpty()) return null;
         return "/".equals(root) ? "/" + normalizedRelative : root + "/" + normalizedRelative;
     }
@@ -245,6 +288,23 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         if (trimmed.isEmpty()) return null;
         if (!SAFE_SCRIPT_NAME.matcher(trimmed).matches()) {
             throw new IllegalArgumentException("发布配置的启动脚本名不合法");
+        }
+        return trimmed;
+    }
+
+    /**
+     * 校验固定部署制品名,扩展名必须与应用类型一致。
+     * 为空时返回 null,由执行阶段回退到本次实际发布包文件名。
+     */
+    private static String normalizeArtifactName(String value, String applicationType) {
+        String trimmed = trimToEmpty(value);
+        if (trimmed.isEmpty()) return null;
+        if (!SAFE_SCRIPT_NAME.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException("发布配置的部署制品名不合法");
+        }
+        String suffix = "." + trimToEmpty(applicationType).toLowerCase(Locale.ROOT);
+        if (!trimmed.toLowerCase(Locale.ROOT).endsWith(suffix)) {
+            throw new IllegalArgumentException("部署制品名的扩展名必须与应用类型一致:" + suffix);
         }
         return trimmed;
     }

@@ -1,5 +1,6 @@
 package com.laosuye.verflow.modules.deployment.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.laosuye.verflow.common.model.BaseModel;
@@ -41,4 +42,16 @@ public class DeploymentConfig extends BaseModel {
     /** 配置备注。 */
     @TableField("remark")
     private String remark;
+    /** 启动脚本维护方式：0-手工维护，1-平台生成并在每次发布时覆盖。 */
+    @TableField("script_mode")
+    private Integer scriptMode;
+    /** 平台生成脚本的参数快照（JSON），手工维护模式下为空。 */
+    @TableField(value = "script_config_json", updateStrategy = FieldStrategy.ALWAYS)
+    private String scriptConfigJson;
+    /** 最近一次渲染的 start.sh（内含先停后启），仅用于页面回显。 */
+    @TableField(value = "start_script_content", updateStrategy = FieldStrategy.ALWAYS)
+    private String startScriptContent;
+    /** 历史 stop.sh 内容，单脚本模式下恒为 null；字段保留仅为兼容历史快照与旧数据。 */
+    @TableField(value = "stop_script_content", updateStrategy = FieldStrategy.ALWAYS)
+    private String stopScriptContent;
 }

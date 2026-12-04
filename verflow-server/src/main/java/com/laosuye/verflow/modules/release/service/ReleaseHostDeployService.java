@@ -119,6 +119,7 @@ public class ReleaseHostDeployService {
             precheck(session, context);
             backup(session, context);
             upload(session, context);
+            writeScript(session, context);
             stopService(session, context);
             replacePackage(session, context);
             startService(session, context);
@@ -163,6 +164,12 @@ public class ReleaseHostDeployService {
             context.append(null, "脚本目录 " + plan.scriptPath() + "，启动脚本 " + safeText(plan.startScript())
                     + "，服务日志 " + safeText(plan.logFilePath()) + "，启动日志采集等待 "
                     + plan.startupWaitSeconds() + " 秒");
+            context.append(null, plan.platformScript()
+                    ? "启动脚本由平台生成，发布时将覆盖脚本目录中的 start.sh（脚本内含先停后启）"
+                    : "启动脚本为手工维护，平台不会覆盖脚本目录中的文件");
+            if (plan.artifactName() != null) {
+                context.append(null, "部署制品固定名为 " + plan.artifactName());
+            }
             if (plan.logFilePath() == null) {
                 context.append(null, "发布配置未指定服务日志路径，启动输出不会被采集，建议配置 logPath 便于排查启动问题");
             }
@@ -295,10 +302,59 @@ public class ReleaseHostDeployService {
         });
     }
 
-    /** 停止服务:仅当脚本目录存在固定的 stop.sh 时执行,ZIP 静态资源跳过。 */
+    /**
+     * 写入平台生成的部署脚本。
+     * 只写一个 start.sh:脚本内部先停止旧进程再启动,因此不再单独写 stop.sh。
+     * 必须在上传之后、启动之前执行;内容来自发布配置快照,执行阶段不再重新渲染,保证历史申请重放时脚本行为一致。
+     */
+    private void writeScript(ClientSession session, HostDeployContext context) throws Exception {
+        ReleaseDeployPlan plan = context.plan;
+        if (plan.zipPackage()) {
+            skipStep(context, ReleaseHostStep.WRITE_SCRIPT, "ZIP 静态资源无需启动脚本");
+            return;
+        }
+        if (!plan.platformScript()) {
+            skipStep(context, ReleaseHostStep.WRITE_SCRIPT, "发布配置为手工维护脚本，未由平台写入");
+            return;
+        }
+        String startPath = plan.scriptPath() + "/" + plan.startScript();
+        runStep(context, ReleaseHostStep.WRITE_SCRIPT, () -> {
+            executeChecked(session, context, "mkdir -p " + quote(plan.scriptPath()), SHORT_COMMAND_TIMEOUT,
+                    "创建远端脚本目录失败");
+            writeRemoteText(session, startPath, plan.startScriptContent());
+            context.append(ReleaseHostStep.WRITE_SCRIPT, "已写入启动脚本 " + startPath);
+            // 脚本必须可执行,否则后续 sh 调用与运维手工执行都会失败
+            executeChecked(session, context, "chmod 750 " + quote(startPath),
+                    SHORT_COMMAND_TIMEOUT, "设置脚本执行权限失败");
+            context.append(ReleaseHostStep.WRITE_SCRIPT, "脚本权限已设置为 750");
+        });
+    }
+
+    /** 通过 SFTP 把文本内容整体写入远端文件,覆盖同名旧文件。 */
+    private void writeRemoteText(ClientSession session, String remotePath, String content) throws IOException {
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        try (SftpClient sftp = SftpClientFactory.instance().createSftpClient(session);
+                SftpClient.CloseableHandle handle = sftp.open(remotePath, Set.of(SftpClient.OpenMode.Write,
+                        SftpClient.OpenMode.Create, SftpClient.OpenMode.Truncate))) {
+            sftp.write(handle, 0L, bytes, 0, bytes.length);
+        }
+    }
+
+    /** 计算本次落盘的制品名:优先使用发布配置的固定名,未配置时使用本次实际发布包文件名。 */
+    private String effectiveArtifactName(HostDeployContext context) {
+        String configured = context.plan.artifactName();
+        if (configured != null && !configured.isBlank()) return configured;
+        return ReleaseDeployPlan.deployedPackageName(context.packageFile.packageName());
+    }
+
+    /** 停止服务:平台生成的脚本自带先停后启,仅手工维护模式才执行独立的 stop.sh。 */
     private void stopService(ClientSession session, HostDeployContext context) throws Exception {
         if (context.plan.zipPackage()) {
             skipStep(context, ReleaseHostStep.STOP_SERVICE, "ZIP 静态资源无需停止服务");
+            return;
+        }
+        if (context.plan.platformScript()) {
+            skipStep(context, ReleaseHostStep.STOP_SERVICE, "平台生成的脚本已包含停止旧进程，随启动步骤一起执行");
             return;
         }
         String stopPath = context.plan.scriptPath() + "/" + STOP_SCRIPT_NAME;
@@ -348,12 +404,16 @@ public class ReleaseHostDeployService {
                     context.append(ReleaseHostStep.REPLACE_PACKAGE, "资源文件数量 " + count.output().trim());
                 }
             } else {
-                // 部署制品名直接取自本次解析出的发布包文件名,保证目标机落盘文件名与启动脚本引用的文件一致;
-                // 不允许按执行编号兜底命名,否则会留下 REL<执行编号>.jar 而启动脚本仍启动旧包
-                String target = plan.targetPath() + "/"
-                        + ReleaseDeployPlan.deployedPackageName(context.packageFile.packageName());
+                // 部署制品名优先使用配置的固定名,未配置时才取本次解析出的发布包文件名;
+                // 固定名的价值是让启动脚本与 WAR 的 context path 不随包名版本号漂移
+                String target = plan.targetPath() + "/" + effectiveArtifactName(context);
+                // 先在同目录暂存再 mv 覆盖:cp -f 是原地截断写入,旧进程仍持有该文件时可能读到半截 jar/war;
+                // 同目录 mv 等价 rename,旧进程继续持有旧 inode、新进程拿到新文件,因此无需提前停止服务
+                String staged = plan.targetPath() + "/.verflow-staged";
                 context.append(ReleaseHostStep.REPLACE_PACKAGE, "覆盖部署制品：" + target);
-                executeChecked(session, context, "cp -f " + quote(plan.remotePackagePath()) + " " + quote(target),
+                executeChecked(session, context,
+                        "cp -f " + quote(plan.remotePackagePath()) + " " + quote(staged)
+                                + " && mv -f " + quote(staged) + " " + quote(target),
                         COMMAND_TIMEOUT, "替换部署制品失败");
                 CommandResult listing = execute(session, context, "ls -lh " + quote(target), SHORT_COMMAND_TIMEOUT);
                 if (listing.exitCode() == 0 && !listing.output().isBlank()) {
@@ -378,16 +438,26 @@ public class ReleaseHostDeployService {
             return;
         }
         runStep(context, ReleaseHostStep.START_SERVICE, () -> {
-            StringBuilder command = new StringBuilder("cd ").append(quote(plan.scriptPath())).append(" && (nohup sh ")
-                    .append(quote(plan.startScript()));
-            if (plan.logFilePath() != null) {
-                command.append(" >> ").append(quote(plan.logFilePath())).append(" 2>&1");
-            } else {
-                command.append(" >/dev/null 2>&1");
+            String startPath = plan.scriptPath() + "/" + plan.startScript();
+            // 脚本缺失必须立即失败:后台子 shell 会让外层退出码恒为 0,否则会出现"发布成功但服务没起"的假成功
+            CommandResult exists = execute(session, context,
+                    "test -f " + quote(startPath) + " && echo VERFLOW_FOUND || echo VERFLOW_MISSING",
+                    SHORT_COMMAND_TIMEOUT);
+            if (!exists.output().contains("VERFLOW_FOUND")) {
+                throw new IllegalStateException("启动脚本不存在：" + startPath
+                        + "，请检查脚本目录配置，或在发布配置中启用平台生成脚本");
             }
+            StringBuilder command = new StringBuilder("cd ").append(quote(plan.scriptPath())).append(" && (");
+            // 制品名由平台注入,脚本不必猜测本次落盘的包名;WAR 容器模式由容器自动加载,无需注入
+            if (!"WAR".equalsIgnoreCase(plan.applicationType())) {
+                command.append("APP_JAR=").append(quote(effectiveArtifactName(context))).append(' ');
+            }
+            // 日志重定向由脚本内部负责,执行命令不再指定日志:这样手工直接执行脚本的行为与平台执行一致。
+            // 这里的 /dev/null 只是兜底,防止脚本在重定向生效前报错、或通道关闭后写管道导致脚本被打断
+            command.append("nohup sh ").append(quote(plan.startScript())).append(" >/dev/null 2>&1");
             command.append(" &) ; echo VERFLOW_STARTED");
             context.append(ReleaseHostStep.START_SERVICE,
-                    "启动脚本 " + plan.startScript() + "，输出写入 " + safeText(plan.logFilePath()));
+                    "启动脚本 " + plan.startScript() + "，输出由脚本自行写入 " + safeText(plan.logFilePath()));
             CommandResult result = executeChecked(session, context, command.toString(), SHORT_COMMAND_TIMEOUT,
                     "启动服务脚本执行失败");
             if (!result.output().contains("VERFLOW_STARTED")) {

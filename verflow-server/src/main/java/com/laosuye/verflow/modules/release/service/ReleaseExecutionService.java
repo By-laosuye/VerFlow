@@ -820,11 +820,13 @@ public class ReleaseExecutionService {
         boolean zipPackage = "ZIP".equals(application.getApplicationType());
         boolean healthCheckEnabled = healthCheckEnabled(application);
         boolean databaseLinked = databaseLinked(application);
+        boolean platformScript = platformScript(application);
         List<ReleaseExecutionStepResponse> steps = new ArrayList<>();
         for (ReleaseStep step : ReleaseStep.values()) {
-            if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked)) continue;
+            if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) continue;
             steps.add(new ReleaseExecutionStepResponse(step.getCode(), step.getStepName(),
-                    resolveStepStatus(application, step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked)));
+                    resolveStepStatus(application, step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked,
+                            platformScript)));
         }
         return steps;
     }
@@ -837,12 +839,12 @@ public class ReleaseExecutionService {
      * 不适用的步骤已由 {@link #buildSteps} 过滤,此处的跳过分支仅作防御。
      */
     private String resolveStepStatus(ReleaseApplication application, ReleaseStep step, boolean onlineBuild,
-            boolean zipPackage, boolean healthCheckEnabled, boolean databaseLinked) {
+            boolean zipPackage, boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
         String status = application.getStatus();
         int currentIndex = ReleaseStep.indexOf(application.getCurrentStep());
         boolean waiting = ReleaseStatus.WAITING.getValue().equals(status);
         boolean notStarted = waiting || currentIndex < 0;
-        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked)) {
+        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) {
             if (notStarted) return "待排队";
             if (step.ordinal() <= currentIndex) return "跳过";
             return ReleaseStatus.RUNNING.getValue().equals(status) ? "待排队" : "未执行";
@@ -871,12 +873,26 @@ public class ReleaseExecutionService {
 
     /** 判断步骤在本次发布中是否不适用,不适用时页面展示为跳过。 */
     private boolean isSkippedStep(ReleaseStep step, boolean onlineBuild, boolean zipPackage,
-            boolean healthCheckEnabled, boolean databaseLinked) {
+            boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
         if (ReleaseStep.GIT_CHECKOUT == step || ReleaseStep.BUILD_PACKAGE == step) return !onlineBuild;
         if (ReleaseStep.DB_MIGRATION == step) return !databaseLinked;
-        if (ReleaseStep.STOP_SERVICE == step || ReleaseStep.START_SERVICE == step) return zipPackage;
+        if (ReleaseStep.WRITE_SCRIPT == step) return zipPackage || !platformScript;
+        // 平台生成的脚本自带先停后启,停止动作并入启动步骤,页面上不再显示独立的停止步骤
+        if (ReleaseStep.STOP_SERVICE == step) return zipPackage || platformScript;
+        if (ReleaseStep.START_SERVICE == step) return zipPackage;
         if (ReleaseStep.HEALTH_CHECK == step) return zipPackage || !healthCheckEnabled;
         return false;
+    }
+
+    /**
+     * 判断本次发布是否由平台写入启动脚本。
+     * 手工维护模式下不展示「写入部署脚本」步骤,避免给未使用该能力的用户增加一个永远跳过的步骤。
+     */
+    private boolean platformScript(ReleaseApplication application) {
+        if ("ZIP".equals(application.getApplicationType())) return false;
+        ReleaseConfigSnapshot snapshot = readSnapshotQuietly(application.getDeploymentConfigSnapshotJson());
+        return snapshot != null && Integer.valueOf(1).equals(snapshot.scriptMode())
+                && snapshot.startScriptContent() != null && !snapshot.startScriptContent().isBlank();
     }
 
     /** 发布配置快照关联数据库时展示数据库脚本步骤；ZIP 包固定跳过。 */

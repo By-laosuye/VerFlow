@@ -6,7 +6,12 @@ import com.laosuye.verflow.common.api.PageResponse;
 import com.laosuye.verflow.common.enums.OperationType;
 import com.laosuye.verflow.modules.deployment.dto.DeploymentConfigRequest;
 import com.laosuye.verflow.modules.deployment.dto.DeploymentConfigResponse;
+import com.laosuye.verflow.modules.deployment.dto.DeploymentScriptPreviewRequest;
+import com.laosuye.verflow.modules.deployment.dto.DeploymentScriptPreviewResponse;
+import com.laosuye.verflow.modules.deployment.dto.DeploymentScriptValidateRequest;
+import com.laosuye.verflow.modules.deployment.dto.DeploymentScriptValidateResponse;
 import com.laosuye.verflow.modules.deployment.service.DeploymentConfigService;
+import com.laosuye.verflow.modules.deployment.service.DeploymentScriptValidator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -35,6 +40,10 @@ public class DeploymentConfigController {
     /** 发布配置业务服务。 */
     @Autowired
     private DeploymentConfigService deploymentConfigService;
+
+    /** 脚本静态校验服务，只解析不执行。 */
+    @Autowired
+    private DeploymentScriptValidator deploymentScriptValidator;
 
     /** 按应用、环境、状态分页查询发布配置。 */
     @GetMapping
@@ -88,5 +97,19 @@ public class DeploymentConfigController {
     @PostMapping("/preview")
     public ApiResponse<DeploymentConfigResponse> preview(@Valid @RequestBody DeploymentConfigRequest request) {
         return ApiResponse.success(deploymentConfigService.preview(request));
+    }
+
+    /** 按当前目录与脚本参数渲染 start.sh，仅预览，不写库、不执行远程操作。 */
+    @PostMapping("/script-preview")
+    public ApiResponse<DeploymentScriptPreviewResponse> previewScripts(
+            @Valid @RequestBody DeploymentScriptPreviewRequest request) {
+        return ApiResponse.success(deploymentConfigService.previewScripts(request));
+    }
+
+    /** 校验启动脚本语法，只解析不执行，不写库、不连接主机。 */
+    @PostMapping("/script-validate")
+    public ApiResponse<DeploymentScriptValidateResponse> validateScript(
+            @Valid @RequestBody DeploymentScriptValidateRequest request) {
+        return ApiResponse.success(deploymentScriptValidator.validate(request.scriptContent()));
     }
 }

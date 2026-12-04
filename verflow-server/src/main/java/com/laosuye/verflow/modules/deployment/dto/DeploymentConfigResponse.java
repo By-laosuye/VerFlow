@@ -8,4 +8,5 @@ public record DeploymentConfigResponse(Long id, String configName, Long applicat
         Long databaseConfigId, String databaseConfigName,
         String hostGroupName, Long enabledHostCount, String deploymentMode, Integer maxParallelism, Integer status,
         String remark, String deploymentTargetSummary, List<DeploymentConfigHostResponse> hosts,
-        List<DeploymentConfigVariableResponse> variables) { }
+        List<DeploymentConfigVariableResponse> variables, Integer scriptMode, DeploymentScriptConfig scriptConfig,
+        String startScriptContent, String stopScriptContent) { }

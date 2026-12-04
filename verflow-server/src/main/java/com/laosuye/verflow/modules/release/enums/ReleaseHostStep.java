@@ -15,7 +15,9 @@ public enum ReleaseHostStep {
     BACKUP("BACKUP", "备份当前版本"),
     /** 上传发布包:通过 SFTP 写入受控上传目录并校验 SHA-256。 */
     UPLOAD("UPLOAD", "上传发布包"),
-    /** 停止服务:执行脚本目录下受控的 stop.sh,脚本不存在时跳过。 */
+    /** 写入部署脚本:平台生成模式下覆盖脚本目录中的 start.sh(内含先停后启),手工维护模式跳过。 */
+    WRITE_SCRIPT("WRITE_SCRIPT", "写入部署脚本"),
+    /** 停止服务:仅手工维护模式执行脚本目录下的 stop.sh;平台生成模式已并入启动脚本,本步骤跳过。 */
     STOP_SERVICE("STOP_SERVICE", "停止服务"),
     /** 替换发布内容:ZIP 解压后替换资源目录,JAR/WAR 覆盖部署目录中的制品。 */
     REPLACE_PACKAGE("REPLACE_PACKAGE", "替换发布内容"),
