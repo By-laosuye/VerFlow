@@ -21,6 +21,7 @@ import java.util.List;
  * @param gitCredentialId 本构建配置使用的 Git 凭证主键
  * @param defaultBranch 本构建配置使用的 Git 分支
  * @param buildTool 构建工具
+ * @param jdkHome 本构建配置使用的 JDK 安装目录，可为空；为空时继承全局构建 JDK
  * @param artifactSourcePath 构建产物来源路径
  * @param artifactPackagingMode 制品归档方式
  * @param artifactNameRule 制品名称规则
@@ -51,6 +52,8 @@ public record BuildConfigRequest(
         @NotBlank(message = "构建工具不能为空")
         @Pattern(regexp = "^(MAVEN|NPM|PNPM)$", message = "构建工具仅支持MAVEN、NPM或PNPM")
         String buildTool,
+        @Size(max = 512, message = "构建 JDK 路径不能超过512个字符")
+        String jdkHome,
         @NotBlank(message = "构建产物来源路径不能为空")
         @Size(max = 512, message = "构建产物来源路径不能超过512个字符")
         String artifactSourcePath,

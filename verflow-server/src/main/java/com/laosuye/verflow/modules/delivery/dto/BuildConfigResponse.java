@@ -14,6 +14,7 @@ import java.util.List;
  * @param gitCredentialId 本构建配置使用的 Git 凭证主键
  * @param defaultBranch 本构建配置使用的 Git 分支
  * @param buildTool 构建工具
+ * @param jdkHome 本构建配置使用的 JDK 安装目录，为空表示继承全局构建 JDK
  * @param artifactSourcePath 构建产物来源路径
  * @param artifactPackagingMode 制品归档方式
  * @param artifactNameRule 制品名称规则
@@ -33,6 +34,7 @@ public record BuildConfigResponse(
         Long gitCredentialId,
         String defaultBranch,
         String buildTool,
+        String jdkHome,
         String artifactSourcePath,
         String artifactPackagingMode,
         String artifactNameRule,

@@ -87,6 +87,8 @@ export interface BuildConfigPayload {
   gitCredentialId: number | null
   defaultBranch: string
   buildTool: BuildTool
+  /** 本构建配置使用的 JDK 安装目录，留空表示继承全局构建 JDK。 */
+  jdkHome?: string | null
   artifactSourcePath: string
   artifactPackagingMode: ArtifactPackagingMode
   artifactNameRule: string

@@ -1,5 +1,6 @@
 package com.laosuye.verflow.modules.delivery.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.laosuye.verflow.common.model.BaseModel;
@@ -45,6 +46,13 @@ public class BuildConfig extends BaseModel {
     /** 构建工具：MAVEN、NPM、PNPM。 */
     @TableField("build_tool")
     private String buildTool;
+
+    /**
+     * 本构建配置使用的 JDK 安装目录绝对路径，留空继承全局构建 JDK。
+     * 显式声明 ALWAYS 更新策略，保证用户清空该字段后能真正写回 NULL，而不是被默认策略忽略。
+     */
+    @TableField(value = "jdk_home", updateStrategy = FieldStrategy.ALWAYS)
+    private String jdkHome;
 
     /** 相对 Git 工作目录的构建产物来源路径。 */
     @TableField("artifact_source_path")

@@ -19,6 +19,7 @@ import com.laosuye.verflow.modules.delivery.entity.BuildConfigStep;
 import com.laosuye.verflow.modules.delivery.mapper.BuildConfigMapper;
 import com.laosuye.verflow.modules.delivery.mapper.BuildConfigStepMapper;
 import com.laosuye.verflow.modules.environment.service.EnvironmentService;
+import com.laosuye.verflow.modules.system.service.GlobalConfigService;
 import jakarta.annotation.Resource;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -73,6 +74,10 @@ public class BuildConfigService {
 
     @Autowired
     private GitCredentialService gitCredentialService;
+
+    /** 全局配置服务，用于校验并规范化构建配置指定的 JDK 路径。 */
+    @Autowired
+    private GlobalConfigService globalConfigService;
 
     /** 分页查询构建配置，按应用、环境或状态筛选。 */
     public PageResponse<BuildConfigResponse> page(Long applicationId, Long environmentId, Integer status, long pageNo, long pageSize) {
@@ -166,13 +171,16 @@ public class BuildConfigService {
         LOGGER.info("删除构建配置 buildConfigId={} configCode={}", config.getId(), config.getConfigCode());
     }
 
-    /** 保存前静态校验构建配置草稿，不读写 Git 仓库或执行进程。 */
+    /**
+     * 保存前静态校验构建配置草稿，不读写 Git 仓库。
+     * 指定构建 JDK 时会执行一次 java -version 版本探测，用于提前暴露路径或版本问题。
+     */
     public BuildConfigResponse preview(BuildConfigRequest request) {
         validateRequest(request, null);
         BuildConfig config = new BuildConfig();
         applyRequest(config, request, true);
         return new BuildConfigResponse(null, config.getConfigCode(), config.getConfigName(), config.getApplicationId(),
-                config.getEnvironmentId(), config.getRepositoryUrl(), config.getGitCredentialId(), config.getDefaultBranch(), config.getBuildTool(), config.getArtifactSourcePath(), config.getArtifactPackagingMode(),
+                config.getEnvironmentId(), config.getRepositoryUrl(), config.getGitCredentialId(), config.getDefaultBranch(), config.getBuildTool(), config.getJdkHome(), config.getArtifactSourcePath(), config.getArtifactPackagingMode(),
                 config.getArtifactNameRule(), config.getTimeoutSeconds(), config.getStatus(), config.getRemark(),
                 request.steps().stream().sorted(Comparator.comparing(BuildConfigStepRequest::stepOrder))
                         .map(step -> new BuildConfigStepResponse(null, step.stepOrder(), step.stepName().trim(),
@@ -292,12 +300,22 @@ public class BuildConfigService {
         config.setGitCredentialId(request.gitCredentialId());
         config.setDefaultBranch(request.defaultBranch().trim());
         config.setBuildTool(request.buildTool().trim());
+        config.setJdkHome(resolveJdkHome(request.jdkHome()));
         config.setArtifactSourcePath(request.artifactSourcePath().trim());
         config.setArtifactPackagingMode(request.artifactPackagingMode().trim());
         config.setArtifactNameRule(request.artifactNameRule().trim());
         config.setTimeoutSeconds(request.timeoutSeconds());
         config.setStatus(request.status());
         config.setRemark(normalizeOptionalText(request.remark()));
+    }
+
+    /**
+     * 校验并规范化构建配置指定的 JDK 路径。
+     * 留空表示继承全局构建 JDK；填写时必须是可执行的本机 JDK 安装目录，避免打包时才暴露路径错误。
+     */
+    private String resolveJdkHome(String jdkHome) {
+        if (jdkHome == null || jdkHome.isBlank()) return null;
+        return globalConfigService.verifyJavaHome(jdkHome).home().toString();
     }
 
     private void replaceSteps(Long buildConfigId, List<BuildConfigStepRequest> requests) {
@@ -349,7 +367,7 @@ public class BuildConfigService {
                         .orderByAsc(BuildConfigStep::getStepOrder))
                 .stream().map(this::toStepResponse).toList();
         return new BuildConfigResponse(config.getId(), config.getConfigCode(), config.getConfigName(), config.getApplicationId(),
-                config.getEnvironmentId(), config.getRepositoryUrl(), config.getGitCredentialId(), config.getDefaultBranch(), config.getBuildTool(), config.getArtifactSourcePath(), config.getArtifactPackagingMode(),
+                config.getEnvironmentId(), config.getRepositoryUrl(), config.getGitCredentialId(), config.getDefaultBranch(), config.getBuildTool(), config.getJdkHome(), config.getArtifactSourcePath(), config.getArtifactPackagingMode(),
                 config.getArtifactNameRule(), config.getTimeoutSeconds(), config.getStatus(), config.getRemark(), steps);
     }
 

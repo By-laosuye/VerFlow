@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { fetchApplications, type Application } from '@/api/application'
 import { createBuildConfig, createGitCredential, fetchBuildConfig, fetchEnabledGitCredentials, fetchRemoteBranches, testApplicationSourceConnectionDraft, updateBuildConfig, type BuildConfigPayload, type BuildConfigStepPayload, type BuildOperationType, type BuildTool, type GitCredential, type GitCredentialPayload } from '@/api/delivery'
 import { fetchEnvironments, type Environment } from '@/api/environment'
+import JavaHomeInput from '@/components/JavaHomeInput.vue'
 
 /** 应用环境构建配置编辑页，集中维护代码来源、构建规则和制品归档规则。 */
 const route = useRoute()
@@ -26,7 +27,7 @@ const credentialDialogVisible = ref(false)
 const credentialSaving = ref(false)
 const formRef = ref<FormInstance>()
 const credentialFormRef = ref<FormInstance>()
-const form = reactive<BuildConfigPayload>({ configCode: '', configName: '', applicationId: undefined as unknown as number, environmentId: undefined as unknown as number, repositoryUrl: '', gitCredentialId: null, defaultBranch: '', buildTool: 'MAVEN', artifactSourcePath: '', artifactPackagingMode: 'FILE', artifactNameRule: '', timeoutSeconds: 600, status: 1, remark: '', steps: [] })
+const form = reactive<BuildConfigPayload>({ configCode: '', configName: '', applicationId: undefined as unknown as number, environmentId: undefined as unknown as number, repositoryUrl: '', gitCredentialId: null, defaultBranch: '', buildTool: 'MAVEN', jdkHome: '', artifactSourcePath: '', artifactPackagingMode: 'FILE', artifactNameRule: '', timeoutSeconds: 600, status: 1, remark: '', steps: [] })
 const credentialForm = reactive<GitCredentialPayload>({ credentialName: '', credentialType: 'USERNAME_PASSWORD', loginName: '', secret: '', status: 1, remark: '' })
 const buildDirectory = ref('')
 const buildCommand = ref('')
@@ -160,7 +161,7 @@ function createPayload(): BuildConfigPayload {
   if (!commands.length || commands.some((item) => !item.trim())) throw new Error('请使用 && 正确分隔打包命令')
   const parsed = commands.map((item, index) => parseCommand(item, index + 1))
   if (parsed.some((item) => item.buildTool !== parsed[0].buildTool)) throw new Error('同一配置的多条命令必须使用同一种构建工具')
-  return { ...form, configCode: editingId.value ? form.configCode : `build-${form.applicationId}-${form.environmentId}`, buildTool: parsed[0].buildTool, steps: parsed.map((item) => item.step) }
+  return { ...form, configCode: editingId.value ? form.configCode : `build-${form.applicationId}-${form.environmentId}`, buildTool: parsed[0].buildTool, jdkHome: form.jdkHome?.trim() || null, steps: parsed.map((item) => item.step) }
 }
 
 /** 保存当前环境的独立构建配置。 */
@@ -219,6 +220,7 @@ onMounted(initialize)
     <section class="form-section"><h2>构建配置</h2><el-form :model="form" :rules="rules" label-width="104px" class="form-content">
       <el-form-item label="配置名称" prop="configName"><el-input v-model="form.configName" maxlength="128" placeholder="例如：开发环境构建" /></el-form-item>
       <el-form-item label="关联环境" prop="environmentId"><el-select v-model="form.environmentId" placeholder="请选择环境" class="form-select"><el-option v-for="environment in environments" :key="environment.id" :label="environment.environmentName" :value="environment.id" /></el-select></el-form-item>
+      <el-form-item label="构建 JDK"><JavaHomeInput v-model="form.jdkHome" /><p class="hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
       <el-form-item label="构建目录"><el-input v-model="buildDirectory" maxlength="512" placeholder="留空表示代码根目录" /></el-form-item>
       <el-form-item label="打包命令"><el-input v-model="buildCommand" maxlength="512" placeholder="例如：mvn clean package -DskipTests 或 pnpm install && pnpm run build" /><p class="hint">支持 mvn、npm install、npm run、pnpm install、pnpm run；多条命令使用 && 分隔。</p></el-form-item>
       <el-form-item label="产物路径" prop="artifactSourcePath"><el-input v-model="form.artifactSourcePath" maxlength="512" @input="fillArtifactNameFromPath" /></el-form-item>

@@ -6,6 +6,10 @@ import com.laosuye.verflow.common.enums.OperationType;
 import com.laosuye.verflow.modules.system.dto.BuildRuntimeConfigRequest;
 import com.laosuye.verflow.modules.system.dto.BuildRuntimeConfigResponse;
 import com.laosuye.verflow.modules.system.dto.BuildWorkspaceCheckResponse;
+import com.laosuye.verflow.modules.system.dto.JavaHomeCheckRequest;
+import com.laosuye.verflow.modules.system.dto.JavaHomeCheckResponse;
+import com.laosuye.verflow.modules.system.dto.JavaHomeScanResponse;
+import com.laosuye.verflow.modules.system.service.BuildJavaHomeScanner;
 import com.laosuye.verflow.modules.system.service.GlobalConfigService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +35,10 @@ public class GlobalConfigController {
     @Autowired
     private GlobalConfigService globalConfigService;
 
+    /** 本机 JDK 扫描服务。 */
+    @Autowired
+    private BuildJavaHomeScanner buildJavaHomeScanner;
+
     /** 获取当前构建临时根目录。 */
     @GetMapping
     public ApiResponse<BuildRuntimeConfigResponse> getBuildRuntimeConfig() {
@@ -51,5 +59,17 @@ public class GlobalConfigController {
     public ApiResponse<BuildWorkspaceCheckResponse> checkBuildWorkspaceRoot(
             @Valid @RequestBody BuildRuntimeConfigRequest request) {
         return ApiResponse.success(globalConfigService.checkBuildWorkspaceRoot(request));
+    }
+
+    /** 检测未保存的构建 JDK 路径是否可执行，并返回识别到的主版本号。 */
+    @PostMapping("/java-home-checks")
+    public ApiResponse<JavaHomeCheckResponse> checkJavaHome(@Valid @RequestBody JavaHomeCheckRequest request) {
+        return ApiResponse.success(globalConfigService.checkJavaHome(request.javaHome()));
+    }
+
+    /** 扫描本机已安装的 JDK，供页面直接选择，避免手工输入路径出错。 */
+    @GetMapping("/java-home-options")
+    public ApiResponse<JavaHomeScanResponse> scanJavaHomes() {
+        return ApiResponse.success(buildJavaHomeScanner.scan());
     }
 }

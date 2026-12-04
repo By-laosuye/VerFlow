@@ -59,8 +59,9 @@ public class BuildExecutionService {
             task.setLogFilePath(buildWorkspaceService.getWorkspaceRoot().relativize(workspace.logFile()).toString().replace('\\', '/')); buildTaskMapper.updateById(task);
             buildLogService.append(workspace.logFile(), "开始执行打包任务 " + task.getTaskNo());
             BuildTaskSnapshot snapshot = objectMapper.readValue(task.getConfigSnapshotJson(), BuildTaskSnapshot.class);
+            Map<String, String> buildEnvironment = resolveBuildEnvironment(snapshot.jdkHome(), workspace.logFile());
             cloneRepository(task, workspace, snapshot.timeoutSeconds());
-            for (BuildStepSnapshot step : snapshot.steps()) executeStep(task, workspace, step, snapshot.timeoutSeconds());
+            for (BuildStepSnapshot step : snapshot.steps()) executeStep(task, workspace, step, snapshot.timeoutSeconds(), buildEnvironment);
             if (buildConcurrencyService.isCancelRequested(task.getTaskNo())) throw new BuildCancelledException();
             buildArtifactService.archive(task, snapshot, workspace.source(), workspace.staging());
             buildLogService.append(workspace.logFile(), "制品归档完成，任务执行成功"); finish(task, "成功", null);
@@ -88,7 +89,8 @@ public class BuildExecutionService {
         if (repositoryUrl == null || repositoryUrl.isBlank()) return "-";
         return repositoryUrl.replaceAll("//[^/@]+@", "//***@");
     }
-    private void executeStep(BuildTask task, BuildWorkspaceService.TaskWorkspace workspace, BuildStepSnapshot step, int totalTimeout) throws Exception {
+    private void executeStep(BuildTask task, BuildWorkspaceService.TaskWorkspace workspace, BuildStepSnapshot step, int totalTimeout,
+                             Map<String, String> buildEnvironment) throws Exception {
         if (buildConcurrencyService.isCancelRequested(task.getTaskNo())) throw new BuildCancelledException();
         Path workDirectory = step.workingDirectory() == null || step.workingDirectory().isBlank()
                 ? workspace.source()
@@ -105,7 +107,35 @@ public class BuildExecutionService {
         }
         command.addAll(step.arguments());
         buildLogService.append(workspace.logFile(), "执行命令：" + String.join(" ", command));
-        runProcess(task, workspace.logFile(), command, workDirectory, step.timeoutSeconds() == null ? totalTimeout : step.timeoutSeconds(), "执行步骤：" + step.stepName(), Map.of());
+        runProcess(task, workspace.logFile(), command, workDirectory, step.timeoutSeconds() == null ? totalTimeout : step.timeoutSeconds(), "执行步骤：" + step.stepName(), buildEnvironment);
+    }
+
+    /**
+     * 构造构建步骤的 JDK 环境变量。
+     * 快照未指定 JDK 时返回空环境，子进程继续继承服务进程的 JAVA_HOME，与改造前行为一致；
+     * 指定 JDK 时把其 bin 目录写入 JAVA_HOME 与 PATH 头部，mvn、mvnw 和 node 均按该环境执行。
+     */
+    private Map<String, String> resolveBuildEnvironment(String jdkHome, Path logFile) throws IOException {
+        if (jdkHome == null || jdkHome.isBlank()) {
+            String inherited = System.getenv("JAVA_HOME");
+            buildLogService.append(logFile, "构建 JDK：未指定，沿用服务进程 JAVA_HOME（"
+                    + (inherited == null || inherited.isBlank() ? "未设置" : inherited) + "）");
+            return Map.of();
+        }
+        // 快照中的路径在创建任务前已校验，这里仍复核一次，避免构建机 JDK 被卸载后报错不明确
+        Path home = Path.of(jdkHome).toAbsolutePath().normalize();
+        Path bin = home.resolve("bin");
+        boolean windows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
+        if (!Files.isRegularFile(bin.resolve(windows ? "java.exe" : "java"))) {
+            throw new IllegalStateException("构建 JDK 不可用：" + home + " 下不存在 bin 可执行文件，请在全局配置或构建配置中重新指定");
+        }
+        Map<String, String> environment = new HashMap<>();
+        environment.put("JAVA_HOME", home.toString());
+        String currentPath = System.getenv("PATH");
+        environment.put("PATH", currentPath == null || currentPath.isBlank()
+                ? bin.toString() : bin + java.io.File.pathSeparator + currentPath);
+        buildLogService.append(logFile, "构建 JDK：" + home);
+        return environment;
     }
 
     /**

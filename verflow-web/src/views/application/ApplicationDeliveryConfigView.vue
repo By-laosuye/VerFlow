@@ -22,6 +22,7 @@ import {
   type GitCredential,
   type GitCredentialPayload,
 } from '@/api/delivery'
+import JavaHomeInput from '@/components/JavaHomeInput.vue'
 
 /** 应用代码来源和受控构建配置页面，不执行真实构建。 */
 
@@ -51,7 +52,7 @@ const credentialForm = reactive<GitCredentialPayload>({
   credentialName: '', credentialType: 'USERNAME_PASSWORD', loginName: '', secret: '', status: 1, remark: '',
 })
 const buildForm = reactive<BuildConfigPayload>({
-  configCode: '', configName: '', applicationId, environmentId: 0, repositoryUrl: '', gitCredentialId: null, defaultBranch: '', buildTool: 'PNPM',
+  configCode: '', configName: '', applicationId, environmentId: 0, repositoryUrl: '', gitCredentialId: null, defaultBranch: '', buildTool: 'PNPM', jdkHome: '',
   artifactSourcePath: '', artifactPackagingMode: 'DIRECTORY_TO_ZIP',
   artifactNameRule: '', timeoutSeconds: 1800, status: 1, remark: '', steps: [],
 })
@@ -166,7 +167,7 @@ function initializeBuildForm(config?: BuildConfig): void {
   } else {
     const isZip = application.value?.applicationType === 'ZIP'
     Object.assign(buildForm, {
-      configCode: `build-${applicationId}`, configName: `${application.value?.applicationName ?? '应用'}构建`, applicationId, environmentId: 0, repositoryUrl: '', defaultBranch: sourceForm.defaultBranch, buildTool: isZip ? 'PNPM' : 'MAVEN',
+      configCode: `build-${applicationId}`, configName: `${application.value?.applicationName ?? '应用'}构建`, applicationId, environmentId: 0, repositoryUrl: '', defaultBranch: sourceForm.defaultBranch, buildTool: isZip ? 'PNPM' : 'MAVEN', jdkHome: '',
       artifactSourcePath: '',
       artifactPackagingMode: isZip ? 'DIRECTORY_TO_ZIP' : 'FILE',
       artifactNameRule: '',
@@ -231,7 +232,7 @@ function createBuildPayload(): BuildConfigPayload {
   if (parsedCommands.some((item) => item.buildTool !== buildTool)) {
     throw new Error('同一构建配置的多条命令必须使用同一种构建工具')
   }
-  return { ...buildForm, repositoryUrl: sourceForm.repositoryUrl, gitCredentialId: sourceForm.gitCredentialId, buildTool, steps: parsedCommands.map((item) => item.step) }
+  return { ...buildForm, repositoryUrl: sourceForm.repositoryUrl, gitCredentialId: sourceForm.gitCredentialId, buildTool, jdkHome: buildForm.jdkHome?.trim() || null, steps: parsedCommands.map((item) => item.step) }
 }
 
 /** 调用后端静态校验接口，绝不执行真实构建。 */
@@ -353,8 +354,9 @@ onMounted(loadData)
     </section>
 
     <section class="config-section">
-      <div class="section-heading"><div><h2>构建配置</h2><p>定义构建目录、打包命令和制品归档规则。</p></div></div>
+      <div class="section-heading"><div><h2>构建配置</h2><p>定义构建目录、构建 JDK、打包命令和制品归档规则。</p></div></div>
       <el-form ref="buildFormRef" :model="buildForm" :rules="buildRules" label-width="104px" class="source-form">
+        <el-form-item label="构建 JDK"><JavaHomeInput v-model="buildForm.jdkHome" /><p class="build-command-hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
         <el-form-item label="构建目录"><el-input v-model="buildWorkingDirectory" maxlength="512" placeholder="留空表示代码根目录" /></el-form-item>
         <el-form-item label="打包命令"><el-input v-model="buildCommand" maxlength="512" placeholder="例如：mvn clean package -DskipTests 或 pnpm install && pnpm run build" /><p class="build-command-hint">支持 mvn、npm install、npm run、pnpm install、pnpm run；多条命令使用 && 分隔。</p></el-form-item>
         <el-form-item label="产物路径" prop="artifactSourcePath"><el-input v-model="buildForm.artifactSourcePath" /></el-form-item>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { EditPen, FolderChecked, InfoFilled, QuestionFilled } from '@element-plus/icons-vue'
+import { Cpu, EditPen, FolderChecked, InfoFilled, QuestionFilled } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
 import { checkBuildWorkspace, fetchBuildRuntimeConfig, saveBuildRuntimeConfig, type BuildRuntimeConfigPayload } from '@/api/globalConfig'
+import JavaHomeInput from '@/components/JavaHomeInput.vue'
 
-/** 构建运行环境全局设置页面，维护平台服务端的构建临时根目录。 */
+/** 构建运行环境全局设置页面，维护平台服务端的构建临时根目录与构建 JDK。 */
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
@@ -12,22 +13,26 @@ const checking = ref(false)
 const saving = ref(false)
 const editing = ref(true)
 const savedWorkspaceRoot = ref('')
-const form = reactive<BuildRuntimeConfigPayload>({ workspaceRoot: '' })
+const savedBuildJavaHome = ref('')
+const form = reactive<BuildRuntimeConfigPayload>({ workspaceRoot: '', buildJavaHome: '' })
 
 const rules: FormRules<BuildRuntimeConfigPayload> = {
   workspaceRoot: [
     { required: true, message: '请填写构建临时根目录', trigger: 'blur' },
     { max: 512, message: '目录长度不能超过 512 个字符', trigger: 'blur' },
   ],
+  buildJavaHome: [{ max: 512, message: 'JDK 路径长度不能超过 512 个字符', trigger: 'blur' }],
 }
 
-/** 加载已经保存的全局构建目录。 */
+/** 加载已经保存的全局构建配置。 */
 async function loadConfig(): Promise<void> {
   loading.value = true
   try {
     const config = await fetchBuildRuntimeConfig()
     form.workspaceRoot = config.workspaceRoot ?? ''
+    form.buildJavaHome = config.buildJavaHome ?? ''
     savedWorkspaceRoot.value = form.workspaceRoot
+    savedBuildJavaHome.value = form.buildJavaHome ?? ''
     editing.value = !form.workspaceRoot
   } catch {
     ElMessage.error('全局配置加载失败')
@@ -54,7 +59,7 @@ async function checkDirectory(): Promise<void> {
   }
 }
 
-/** 保存已通过格式校验的构建临时根目录。 */
+/** 保存已通过格式校验的构建运行配置。 */
 async function saveConfig(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) {
@@ -62,9 +67,14 @@ async function saveConfig(): Promise<void> {
   }
   saving.value = true
   try {
-    const config = await saveBuildRuntimeConfig({ workspaceRoot: form.workspaceRoot.trim() })
+    const config = await saveBuildRuntimeConfig({
+      workspaceRoot: form.workspaceRoot.trim(),
+      buildJavaHome: form.buildJavaHome?.trim() || null,
+    })
     form.workspaceRoot = config.workspaceRoot ?? ''
+    form.buildJavaHome = config.buildJavaHome ?? ''
     savedWorkspaceRoot.value = form.workspaceRoot
+    savedBuildJavaHome.value = form.buildJavaHome ?? ''
     editing.value = false
     ElMessage.success('全局配置已保存')
   } catch (error) {
@@ -74,7 +84,7 @@ async function saveConfig(): Promise<void> {
   }
 }
 
-/** 进入编辑状态，允许修改当前保存的全局构建目录。 */
+/** 进入编辑状态，允许修改当前保存的全局构建配置。 */
 function startEditing(): void {
   editing.value = true
 }
@@ -82,6 +92,7 @@ function startEditing(): void {
 /** 放弃未保存的修改并恢复当前已保存配置。 */
 function cancelEditing(): void {
   form.workspaceRoot = savedWorkspaceRoot.value
+  form.buildJavaHome = savedBuildJavaHome.value
   editing.value = false
   formRef.value?.clearValidate()
 }
@@ -105,12 +116,12 @@ onMounted(loadConfig)
       <header class="config-section-header">
         <div>
           <h2>构建设置</h2>
-          <p>设置服务端执行构建任务时使用的临时工作目录。</p>
+          <p>设置服务端执行构建任务时使用的临时工作目录与构建 JDK。</p>
         </div>
         <div class="config-section-actions">
           <el-button v-if="!editing" :icon="EditPen" @click="startEditing">编辑</el-button>
           <template v-else>
-            <el-button v-if="savedWorkspaceRoot" @click="cancelEditing">取消</el-button>
+            <el-button v-if="savedWorkspaceRoot || savedBuildJavaHome" @click="cancelEditing">取消</el-button>
             <el-button type="primary" :loading="saving" @click="saveConfig">保存</el-button>
           </template>
         </div>
@@ -127,10 +138,21 @@ onMounted(loadConfig)
           </div>
           <p class="field-example">示例：/data/verflow/build-tmp</p>
         </el-form-item>
+        <el-form-item label="构建 JDK" prop="buildJavaHome">
+          <JavaHomeInput v-model="form.buildJavaHome" :disabled="!editing" placeholder="留空则沿用服务进程 JAVA_HOME，例如 D:\Environment\JDK\jdk1.8.0_451" />
+          <div class="field-help">
+            <el-icon><Cpu /></el-icon>
+            <span>
+              打包时 Maven 子进程使用的 JDK，只影响被构建的目标项目，不会改变 VerFlow 服务自身的运行 JDK。
+              留空时沿用服务进程的 JAVA_HOME；单个构建配置可单独覆盖该值。
+            </span>
+          </div>
+          <p class="field-example">示例：D:\Environment\JDK\jdk1.8.0_451 或 /usr/lib/jvm/java-8-openjdk-amd64</p>
+        </el-form-item>
       </el-form>
       <div class="global-note">
         <el-icon><InfoFilled /></el-icon>
-        <span>该目录为全局配置，保存后所有应用的打包构建任务都会使用此目录。</span>
+        <span>以上为全局配置：所有未单独指定 JDK 的构建配置都会使用此处的构建目录与构建 JDK。</span>
       </div>
     </section>
   </main>

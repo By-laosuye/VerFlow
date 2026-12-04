@@ -20,6 +20,7 @@ import com.laosuye.verflow.modules.delivery.dto.BuildConfigResponse;
 import com.laosuye.verflow.modules.delivery.service.BuildConfigService;
 import com.laosuye.verflow.modules.environment.entity.Environment;
 import com.laosuye.verflow.modules.environment.service.EnvironmentService;
+import com.laosuye.verflow.modules.system.service.GlobalConfigService;
 import com.laosuye.verflow.modules.system.service.SysUserService;
 import jakarta.annotation.Resource;
 import java.io.IOException;
@@ -49,6 +50,8 @@ public class BuildTaskService {
     @Autowired private BuildConcurrencyService buildConcurrencyService;
     @Autowired private BuildExecutionService buildExecutionService;
     @Autowired private SysUserService sysUserService;
+    /** 全局配置服务，创建任务时解析本次构建实际使用的 JDK。 */
+    @Autowired private GlobalConfigService globalConfigService;
 
     /** 创建独立任务及不可变快照，并在事务提交后加入异步队列。 */
     @Transactional(rollbackFor = Exception.class)
@@ -139,7 +142,9 @@ public class BuildTaskService {
     private boolean hasActiveTask(Long applicationId) { Long count = buildTaskMapper.selectCount(Wrappers.<BuildTask>lambdaQuery().eq(BuildTask::getApplicationId, applicationId).in(BuildTask::getStatus, "待排队", "执行中")); return count != null && count > 0; }
     private BuildTask getRequiredTask(Long id) { BuildTask task = buildTaskMapper.selectById(id); if (task == null) throw new IllegalArgumentException("打包任务不存在或已删除"); return task; }
     private String writeSnapshot(BuildConfigResponse config, Application application, Environment environment) {
-        BuildTaskSnapshot snapshot = new BuildTaskSnapshot(config.configName(), config.buildTool(), config.artifactSourcePath(), config.artifactPackagingMode(), config.artifactNameRule(), config.timeoutSeconds(), application.getApplicationCode(), application.getApplicationType(), environment.getEnvironmentCode(),
+        // 快照固化生效 JDK：构建配置优先，留空回落全局配置，二者都为空则继承服务进程 JAVA_HOME
+        String jdkHome = globalConfigService.resolveEffectiveJavaHome(config.jdkHome());
+        BuildTaskSnapshot snapshot = new BuildTaskSnapshot(config.configName(), config.buildTool(), jdkHome, config.artifactSourcePath(), config.artifactPackagingMode(), config.artifactNameRule(), config.timeoutSeconds(), application.getApplicationCode(), application.getApplicationType(), environment.getEnvironmentCode(),
                 config.steps().stream().map(step -> new BuildStepSnapshot(step.stepOrder(), step.stepName(), step.operationType(), List.copyOf(step.arguments()), step.workingDirectory(), step.timeoutSeconds())).toList());
         try { return objectMapper.writeValueAsString(snapshot); } catch (JsonProcessingException exception) { throw new IllegalStateException("构建任务快照序列化失败", exception); }
     }
