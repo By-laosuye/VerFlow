@@ -348,7 +348,10 @@ public class ReleaseHostDeployService {
                     context.append(ReleaseHostStep.REPLACE_PACKAGE, "资源文件数量 " + count.output().trim());
                 }
             } else {
-                String target = plan.targetPath() + "/" + plan.deployedPackageName();
+                // 部署制品名直接取自本次解析出的发布包文件名,保证目标机落盘文件名与启动脚本引用的文件一致;
+                // 不允许按执行编号兜底命名,否则会留下 REL<执行编号>.jar 而启动脚本仍启动旧包
+                String target = plan.targetPath() + "/"
+                        + ReleaseDeployPlan.deployedPackageName(context.packageFile.packageName());
                 context.append(ReleaseHostStep.REPLACE_PACKAGE, "覆盖部署制品：" + target);
                 executeChecked(session, context, "cp -f " + quote(plan.remotePackagePath()) + " " + quote(target),
                         COMMAND_TIMEOUT, "替换部署制品失败");

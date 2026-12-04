@@ -52,6 +52,8 @@ public class BuildConfigService {
             "^(?:ssh://[^\\s@/]+@[^\\s/:]+(?::[0-9]{1,5})?/[A-Za-z0-9._/-]+|[A-Za-z0-9._-]+@[^\\s:]+:[A-Za-z0-9._/-]+)(?:\\.git)?$");
     private static final Set<String> ALLOWED_PLACEHOLDERS = Set.of(
             "${applicationCode}", "${environmentCode}", "${buildDate}", "${taskNo}", "${sourceCommit}");
+    /** 会随每次构建变化的占位符,JAR/WAR 部署时按包文件名直接覆盖目标机制品,必须使用固定文件名。 */
+    private static final Set<String> VARYING_PLACEHOLDERS = Set.of("${buildDate}", "${taskNo}", "${sourceCommit}");
 
     @Resource
     private BuildConfigMapper buildConfigMapper;
@@ -196,7 +198,7 @@ public class BuildConfigService {
         }
         validateGitSource(request);
         validateArtifactRule(application.getApplicationType(), request);
-        validateArtifactNameRule(request.artifactNameRule().trim());
+        validateArtifactNameRule(application.getApplicationType(), request.artifactNameRule().trim());
         validateSteps(request.buildTool().trim(), request.steps());
     }
 
@@ -233,7 +235,7 @@ public class BuildConfigService {
         }
     }
 
-    private void validateArtifactNameRule(String artifactNameRule) {
+    private void validateArtifactNameRule(String applicationType, String artifactNameRule) {
         if (!SAFE_ARTIFACT_NAME.matcher(artifactNameRule).matches()) {
             throw new IllegalArgumentException("制品名称规则包含非法字符");
         }
@@ -243,6 +245,16 @@ public class BuildConfigService {
         }
         if (remaining.contains("${") || remaining.contains("}")) {
             throw new IllegalArgumentException("制品名称规则包含不支持的占位符");
+        }
+        // JAR/WAR 发布时按包文件名直接覆盖目标机上的制品,启动脚本引用的是固定文件名;
+        // 一旦使用随构建变化的占位符,每次发布落盘的文件名都不同,重启后仍是旧包
+        if ("JAR".equals(applicationType) || "WAR".equals(applicationType)) {
+            for (String placeholder : VARYING_PLACEHOLDERS) {
+                if (artifactNameRule.contains(placeholder)) {
+                    throw new IllegalArgumentException(
+                            "JAR/WAR 应用的包文件名必须固定，不能使用会随构建变化的占位符：" + placeholder);
+                }
+            }
         }
     }
 

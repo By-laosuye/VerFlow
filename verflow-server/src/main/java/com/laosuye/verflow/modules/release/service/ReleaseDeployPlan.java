@@ -26,7 +26,6 @@ import java.util.regex.Pattern;
  * @param scriptPath 受控脚本目录
  * @param startScript 启动脚本文件名,为空时不执行启动步骤
  * @param logFilePath 启动脚本输出追加的日志文件,为空时丢弃输出
- * @param deployedPackageName JAR/WAR 部署后的制品文件名
  * @param healthProtocol 健康检查协议,为空表示未启用健康检查
  * @param healthPort 健康检查端口
  * @param healthPath 健康检查请求路径
@@ -41,7 +40,7 @@ import java.util.regex.Pattern;
  */
 public record ReleaseDeployPlan(String executionNo, String versionNo, String applicationType, String root,
         String targetPath, String uploadPath, String backupPath, String scriptPath, String startScript,
-        String logFilePath, String deployedPackageName, String healthProtocol, int healthPort, String healthPath,
+        String logFilePath, String healthProtocol, int healthPort, String healthPath,
         String healthMethod, Set<Integer> expectedStatusCodes, int healthTimeoutSeconds, int retryIntervalSeconds,
         int retryCount, int startupWaitSeconds, int maxParallelism) {
 
@@ -146,7 +145,7 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         String backupPath = resolve(root, BACKUP_DIRECTORY_NAME + "/" + backupName, "备份目录");
         String protocol = trimToEmpty(variables.get("healthProtocol")).toUpperCase(Locale.ROOT);
         return new ReleaseDeployPlan(executionNo, backupName, applicationType, root, targetPath, uploadPath, backupPath,
-                scriptPath, startScript, logFilePath, safePackageName(application, executionNo),
+                scriptPath, startScript, logFilePath,
                 protocol, parsePort(variables.get("healthPort")),
                 protocol.isEmpty() ? "/" : normalizeHealthPath(variables.get("healthPath")),
                 trimToEmpty(variables.get("healthMethod")).isEmpty() ? "GET"
@@ -319,16 +318,22 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         return value.substring(start, end);
     }
 
-    /** 生成 JAR/WAR 部署后的制品文件名,去除路径分隔符与控制字符后仍不合法时回退为执行编号。 */
-    private static String safePackageName(ReleaseApplication application, String executionNo) {
-        String fallback = executionNo + "." + String.valueOf(application.getApplicationType()).toLowerCase(Locale.ROOT);
-        String candidate = application.getPackageName();
-        if (candidate == null) return fallback;
-        String name = candidate.replace('\\', '/');
+    /**
+     * 由发布包文件名解析 JAR/WAR 部署后的制品文件名。
+     * 只取最后一段文件名并清除控制字符,解析不出可用文件名时直接拒绝发布,
+     * 不再按执行编号兜底命名,避免目标机上出现启动脚本引用不到的文件。
+     *
+     * @param packageName 本次实际发布的包文件名
+     * @return 可直接落盘到部署目录的制品文件名
+     */
+    public static String deployedPackageName(String packageName) {
+        String name = trimToEmpty(packageName).replace('\\', '/');
         int lastSeparator = name.lastIndexOf('/');
         if (lastSeparator >= 0) name = name.substring(lastSeparator + 1);
         name = name.replaceAll("\\p{Cntrl}", "").trim();
-        if (name.isEmpty() || name.length() > 180 || ".".equals(name) || "..".equals(name)) return fallback;
+        if (name.isEmpty() || name.length() > 180 || ".".equals(name) || "..".equals(name)) {
+            throw new IllegalStateException("发布包文件名不合法,无法确定部署后的制品名:" + packageName);
+        }
         return name;
     }
 
