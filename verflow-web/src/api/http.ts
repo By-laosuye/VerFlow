@@ -98,6 +98,10 @@ export function getRequestErrorMessage(error: unknown, fallback: string): string
   if (isAxiosError<ApiResponse<unknown>>(error)) {
     const message = error.response?.data?.message
     if (message) return message
+    // 浏览器抛出的原始文案（如 timeout of 15000ms exceeded）对运维人员没有意义，换成可理解的提示
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      return '请求超时，服务端处理时间较长，请稍后重试'
+    }
   }
   return error instanceof Error && error.message ? error.message : fallback
 }

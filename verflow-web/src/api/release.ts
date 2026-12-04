@@ -520,23 +520,77 @@ export async function uploadReleasePackage(file: File, applicationType: string):
   return response.data.data
 }
 
+/**
+ * 远程 Git 查询类接口的超时时间。
+ * 后端需要临时初始化裸仓库并做一次浅拉取(初始化 30s + 拉取 60s),大仓库单次要 5~10s,
+ * 沿用 axios 默认 15s 会在拉取偏慢时被前端先行中断,页面报超时而后端其实已经成功。
+ */
+const GIT_QUERY_TIMEOUT_MILLIS = 60_000
+
 /** 查询指定构建配置对应的远程分支；由分支下拉的局部 loading 承接,跳过全局遮罩。 */
 export async function fetchReleaseBuildConfigBranches(buildConfigId: number): Promise<string[]> {
   const response = await http.get<ApiResponse<string[]>>(
     `/release-applications/options/build-configs/${buildConfigId}/branches`,
-    SILENT_LOADING_CONFIG,
+    { ...SILENT_LOADING_CONFIG, timeout: GIT_QUERY_TIMEOUT_MILLIS },
   )
   return response.data.data
 }
 
-/** 查询指定构建配置下分支的最新一次提交信息；由提交面板的局部 loading 承接,跳过全局遮罩。 */
-export async function fetchReleaseBuildConfigBranchCommit(
+/** 分支上下文：最新提交与提交范围概况，两者由服务端一次仓库拉取同时得出。 */
+export interface ReleaseBranchInspect {
+  commit: ReleaseBranchCommit
+  commitCount: number
+  baseCommitId: string | null
+  baseResolved: boolean
+  warning: string | null
+}
+
+/** 查询指定构建配置下分支的上下文；由提交面板的局部 loading 承接,跳过全局遮罩。 */
+export async function fetchReleaseBuildConfigBranchContext(
   buildConfigId: number,
   branchName: string,
-): Promise<ReleaseBranchCommit> {
-  const response = await http.get<ApiResponse<ReleaseBranchCommit>>(
-    `/release-applications/options/build-configs/${buildConfigId}/branch-commit`,
-    { ...SILENT_LOADING_CONFIG, params: { branchName } },
+): Promise<ReleaseBranchInspect> {
+  const response = await http.get<ApiResponse<ReleaseBranchInspect>>(
+    `/release-applications/options/build-configs/${buildConfigId}/branch-inspect`,
+    { ...SILENT_LOADING_CONFIG, params: { branchName }, timeout: GIT_QUERY_TIMEOUT_MILLIS },
+  )
+  return response.data.data
+}
+
+/** 发布说明草稿生成请求。 */
+export interface ReleaseNoteDraftPayload {
+  buildConfigId: number
+  branchName: string
+  applicationName?: string | null
+  environmentName?: string | null
+  hostCount?: number
+}
+
+/** 发布说明草稿,只用于回填表单,不随申请保存。 */
+export interface ReleaseNoteDraft {
+  content: string
+  description: string
+  rollbackDescription: string
+  source: 'RULE' | 'AI'
+  sourceLabel: string
+  commitCount: number
+  baseCommitId: string | null
+  warning: string | null
+}
+
+/**
+ * 生成发布说明草稿的专用超时时间。
+ * 一次生成包含两段耗时:受控 Git 拉取(实测 5~10s)与模型生成(实测 10s 左右),
+ * 叠加后已超过 axios 默认 15s,因此单独放宽,避免前端先行中断导致页面误报超时。
+ */
+const NOTE_DRAFT_TIMEOUT_MILLIS = 120_000
+
+/** 根据提交范围生成发布说明草稿;生成可能耗时十余秒,由发布说明区局部状态承接,跳过全局遮罩。 */
+export async function fetchReleaseNoteDraft(payload: ReleaseNoteDraftPayload): Promise<ReleaseNoteDraft> {
+  const response = await http.post<ApiResponse<ReleaseNoteDraft>>(
+    '/release-applications/release-note-draft',
+    payload,
+    { ...SILENT_LOADING_CONFIG, timeout: NOTE_DRAFT_TIMEOUT_MILLIS },
   )
   return response.data.data
 }

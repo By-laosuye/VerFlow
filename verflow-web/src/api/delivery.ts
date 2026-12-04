@@ -14,6 +14,13 @@ export type BuildTool = 'MAVEN' | 'NPM' | 'PNPM'
 export type ArtifactPackagingMode = 'FILE' | 'DIRECTORY_TO_ZIP'
 export type BuildOperationType = 'MAVEN_EXECUTE' | 'NPM_INSTALL' | 'NPM_RUN' | 'PNPM_INSTALL' | 'PNPM_RUN'
 
+/**
+ * 远程 Git 交互类接口的超时时间。
+ * 后端读取远程分支会调用 git 命令并受 60s 上限约束,仓库偏大或网络抖动时单次要十几秒,
+ * 沿用 axios 默认 15s 会被前端先行中断,页面报超时而后端实际仍在执行。
+ */
+const GIT_REMOTE_TIMEOUT_MILLIS = 60_000
+
 export interface GitCredential {
   id: number
   credentialName: string
@@ -194,7 +201,11 @@ export async function saveApplicationDeliveryConfig(
 
 /** 使用已保存代码来源和凭证测试 Git 服务连接与认证。 */
 export async function testApplicationSourceConnection(applicationId: number): Promise<GitConnectionTestResult> {
-  const response = await http.post<ApiResponse<GitConnectionTestResult>>(`/applications/${applicationId}/source-config/connection-tests`)
+  const response = await http.post<ApiResponse<GitConnectionTestResult>>(
+    `/applications/${applicationId}/source-config/connection-tests`,
+    undefined,
+    { timeout: GIT_REMOTE_TIMEOUT_MILLIS },
+  )
   return response.data.data
 }
 
@@ -203,13 +214,21 @@ export async function testApplicationSourceConnectionDraft(
   applicationId: number,
   payload: GitConnectionTestPayload,
 ): Promise<GitConnectionTestResult> {
-  const response = await http.post<ApiResponse<GitConnectionTestResult>>(`/applications/${applicationId}/source-config/connection-tests/draft`, payload)
+  const response = await http.post<ApiResponse<GitConnectionTestResult>>(
+    `/applications/${applicationId}/source-config/connection-tests/draft`,
+    payload,
+    { timeout: GIT_REMOTE_TIMEOUT_MILLIS },
+  )
   return response.data.data
 }
 
 /** 使用当前仓库地址和凭证草稿读取远程分支，不保存代码来源。 */
 export async function fetchRemoteBranches(applicationId: number, payload: GitBranchQueryPayload): Promise<string[]> {
-  const response = await http.post<ApiResponse<{ branches: string[] }>>(`/applications/${applicationId}/source-config/branches`, payload)
+  const response = await http.post<ApiResponse<{ branches: string[] }>>(
+    `/applications/${applicationId}/source-config/branches`,
+    payload,
+    { timeout: GIT_REMOTE_TIMEOUT_MILLIS },
+  )
   return response.data.data.branches
 }
 

@@ -1,12 +1,10 @@
 package com.laosuye.verflow.modules.system.service;
 
-import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.laosuye.verflow.modules.system.dto.BuildRuntimeConfigRequest;
 import com.laosuye.verflow.modules.system.dto.BuildRuntimeConfigResponse;
 import com.laosuye.verflow.modules.system.dto.BuildWorkspaceCheckResponse;
 import com.laosuye.verflow.modules.system.dto.JavaHomeCheckResponse;
 import com.laosuye.verflow.modules.system.entity.SystemConfig;
-import com.laosuye.verflow.modules.system.mapper.SystemConfigMapper;
 import jakarta.annotation.Resource;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -42,6 +40,16 @@ public class GlobalConfigService {
     private static final String BUILD_JAVA_HOME_KEY = "BUILD_JAVA_HOME";
     /** 构建 JDK 安装目录的页面展示说明。 */
     private static final String BUILD_JAVA_HOME_DESCRIPTION = "平台执行打包时 Maven 子进程使用的 JDK 安装目录";
+    /** 生成发布说明时最多分析的提交条数对应的全局配置键。 */
+    private static final String NOTE_MAX_COMMITS_KEY = "NOTE_MAX_COMMITS";
+    /** 提交条数上限的页面展示说明。 */
+    private static final String NOTE_MAX_COMMITS_DESCRIPTION = "生成发布说明时最多分析的提交条数（规则生成与智能生成共用）";
+    /** 未配置时的默认提交条数，兼顾上下文长度与信息完整度。 */
+    private static final int DEFAULT_NOTE_MAX_COMMITS = 20;
+    /** 提交条数下界，至少分析一条提交才有生成意义。 */
+    private static final int MIN_NOTE_MAX_COMMITS = 1;
+    /** 提交条数硬上限，避免超长上下文导致调用失败且拖慢仓库拉取。 */
+    private static final int MAX_NOTE_MAX_COMMITS = 50;
     /** 探测 java -version 的最长等待时间，避免异常 JDK 卡住页面保存。 */
     private static final long JAVA_VERSION_TIMEOUT_SECONDS = 10L;
     /** Maven 3.9 要求的最低 JDK 主版本。 */
@@ -53,16 +61,17 @@ public class GlobalConfigService {
      */
     private static final Pattern JAVA_VERSION_PATTERN = Pattern.compile("version\\s+\"(\\d+)(?:\\.(\\d+))?");
 
-    /** 全局系统配置数据访问对象。 */
+    /** 全局配置键值存储。 */
     @Resource
-    private SystemConfigMapper systemConfigMapper;
+    private SystemConfigStore systemConfigStore;
 
     /** 查询当前已保存的构建运行配置。 */
     public BuildRuntimeConfigResponse getBuildRuntimeConfig() {
-        SystemConfig workspace = findByKey(BUILD_WORKSPACE_ROOT_KEY);
-        SystemConfig javaHome = findByKey(BUILD_JAVA_HOME_KEY);
+        SystemConfig workspace = systemConfigStore.findByKey(BUILD_WORKSPACE_ROOT_KEY);
+        SystemConfig javaHome = systemConfigStore.findByKey(BUILD_JAVA_HOME_KEY);
+        SystemConfig noteMaxCommits = systemConfigStore.findByKey(NOTE_MAX_COMMITS_KEY);
         return new BuildRuntimeConfigResponse(workspace == null ? null : workspace.getConfigValue(),
-                normalizeStoredJavaHome(javaHome));
+                normalizeStoredJavaHome(javaHome), parseNoteMaxCommits(noteMaxCommits));
     }
 
     /**
@@ -74,10 +83,23 @@ public class GlobalConfigService {
         Path workspaceRoot = verifyWorkspaceRoot(request.workspaceRoot());
         String javaHome = isBlank(request.buildJavaHome())
                 ? null : verifyJavaHome(request.buildJavaHome()).home().toString();
-        saveConfig(BUILD_WORKSPACE_ROOT_KEY, workspaceRoot.toString(), BUILD_WORKSPACE_ROOT_DESCRIPTION);
-        saveConfig(BUILD_JAVA_HOME_KEY, javaHome, BUILD_JAVA_HOME_DESCRIPTION);
-        LOGGER.info("保存构建运行配置 workspaceRoot={} javaHome={}", workspaceRoot, javaHome);
-        return new BuildRuntimeConfigResponse(workspaceRoot.toString(), javaHome);
+        int noteMaxCommits = normalizeNoteMaxCommits(request.noteMaxCommits());
+        systemConfigStore.save(BUILD_WORKSPACE_ROOT_KEY, workspaceRoot.toString(), BUILD_WORKSPACE_ROOT_DESCRIPTION);
+        systemConfigStore.save(BUILD_JAVA_HOME_KEY, javaHome, BUILD_JAVA_HOME_DESCRIPTION);
+        systemConfigStore.save(NOTE_MAX_COMMITS_KEY, String.valueOf(noteMaxCommits), NOTE_MAX_COMMITS_DESCRIPTION);
+        LOGGER.info("保存构建运行配置 workspaceRoot={} javaHome={} noteMaxCommits={}", workspaceRoot, javaHome,
+                noteMaxCommits);
+        return new BuildRuntimeConfigResponse(workspaceRoot.toString(), javaHome, noteMaxCommits);
+    }
+
+    /**
+     * 读取生成发布说明时最多分析的提交条数。
+     * 规则生成与智能生成共用同一份配置，避免两处设置不一致导致条数口径冲突。
+     *
+     * @return 已裁剪到合法区间的提交条数，未配置时返回默认值
+     */
+    public int getNoteMaxCommits() {
+        return parseNoteMaxCommits(systemConfigStore.findByKey(NOTE_MAX_COMMITS_KEY));
     }
 
     /** 使用当前未保存的表单内容检测构建临时根目录是否可用。 */
@@ -129,34 +151,31 @@ public class GlobalConfigService {
         return new JavaHomeDescriptor(home, majorVersion, versionText);
     }
 
-    /** 按配置键查询未逻辑删除的全局配置。 */
-    private SystemConfig findByKey(String configKey) {
-        return systemConfigMapper.selectOne(Wrappers.<SystemConfig>lambdaQuery()
-                .eq(SystemConfig::getConfigKey, configKey));
-    }
-
-    /** 写入或更新配置项；值为空且记录不存在时不落库，保持配置表干净。 */
-    private void saveConfig(String configKey, String configValue, String description) {
-        SystemConfig config = findByKey(configKey);
-        if (config == null && configValue == null) return;
-        String storedValue = configValue == null ? "" : configValue;
-        if (config == null) {
-            config = new SystemConfig();
-            config.setConfigKey(configKey);
-            config.setConfigValue(storedValue);
-            config.setDescription(description);
-            systemConfigMapper.insert(config);
-            return;
-        }
-        config.setConfigValue(storedValue);
-        config.setDescription(description);
-        systemConfigMapper.updateById(config);
-    }
-
     /** 数据库中的空串按未配置处理，避免页面回显空白路径。 */
     private String normalizeStoredJavaHome(SystemConfig config) {
         if (config == null || isBlank(config.getConfigValue())) return null;
         return config.getConfigValue();
+    }
+
+    /** 解析已保存的提交条数，缺失或非法值回落到默认值，越界值裁剪到合法区间。 */
+    private int parseNoteMaxCommits(SystemConfig config) {
+        if (config == null || isBlank(config.getConfigValue())) return DEFAULT_NOTE_MAX_COMMITS;
+        try {
+            return trimNoteMaxCommits(Integer.parseInt(config.getConfigValue().trim()));
+        } catch (NumberFormatException exception) {
+            LOGGER.warn("提交条数配置非法，回落到默认值 raw={}", config.getConfigValue());
+            return DEFAULT_NOTE_MAX_COMMITS;
+        }
+    }
+
+    /** 保存时未填写条数按默认值处理，避免表单留空导致配置被清零。 */
+    private int normalizeNoteMaxCommits(Integer noteMaxCommits) {
+        return noteMaxCommits == null ? DEFAULT_NOTE_MAX_COMMITS : trimNoteMaxCommits(noteMaxCommits);
+    }
+
+    /** 把提交条数裁剪到合法区间，防止极端值拉取过多历史拖垮构建侧资源。 */
+    private int trimNoteMaxCommits(int noteMaxCommits) {
+        return Math.min(Math.max(noteMaxCommits, MIN_NOTE_MAX_COMMITS), MAX_NOTE_MAX_COMMITS);
     }
 
     /** 校验绝对路径并实际验证当前服务进程拥有目录读写和删除权限。 */

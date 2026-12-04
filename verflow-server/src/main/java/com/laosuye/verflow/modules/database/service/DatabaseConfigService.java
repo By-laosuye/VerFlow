@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.laosuye.verflow.common.api.PageResponse;
+import com.laosuye.verflow.common.crypto.SecretCryptoService;
 import com.laosuye.verflow.modules.database.dto.DatabaseConfigRequest;
 import com.laosuye.verflow.modules.database.dto.DatabaseConfigResponse;
 import com.laosuye.verflow.modules.database.dto.DatabaseTypeOption;
@@ -50,9 +51,9 @@ public class DatabaseConfigService {
     /** 发布配置数据访问对象，删除配置时校验引用。 */
     @Resource
     private DeploymentConfigMapper deploymentConfigMapper;
-    /** 数据库密码加密服务。 */
+    /** 敏感信息加解密服务。 */
     @Autowired
-    private DatabaseSecretCryptoService cryptoService;
+    private SecretCryptoService cryptoService;
 
     /** 分页查询数据库配置。 */
     public PageResponse<DatabaseConfigResponse> page(String keyword, long pageNo, long pageSize) {

@@ -4,7 +4,7 @@ import com.laosuye.verflow.common.annotation.OperationLog;
 import com.laosuye.verflow.common.api.ApiResponse;
 import com.laosuye.verflow.common.api.PageResponse;
 import com.laosuye.verflow.common.enums.OperationType;
-import com.laosuye.verflow.modules.release.dto.GitCommitInfoResponse;
+import com.laosuye.verflow.modules.release.dto.BranchInspectResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseExecutionResponse;
 import com.laosuye.verflow.modules.build.dto.BuildTaskLogResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
@@ -15,10 +15,13 @@ import com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseHistoryPackageResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseHostSnapshotResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseLogContentResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseNoteDraftRequest;
+import com.laosuye.verflow.modules.release.dto.ReleaseNoteDraftResponse;
 import com.laosuye.verflow.modules.release.dto.ReleasePackageUploadResponse;
 import com.laosuye.verflow.modules.release.service.ReleaseApplicationService;
 import com.laosuye.verflow.modules.release.service.ReleaseExecutionService;
 import com.laosuye.verflow.modules.release.service.ReleaseExecutionStreamService;
+import com.laosuye.verflow.modules.release.service.ReleaseNoteDraftService;
 import com.laosuye.verflow.modules.release.service.ReleasePackageStorageService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -69,6 +72,19 @@ public class ReleaseApplicationController {
     /** 发布执行实时推送服务。 */
     @Autowired
     private ReleaseExecutionStreamService releaseExecutionStreamService;
+    /** 发布说明草稿编排服务。 */
+    @Autowired
+    private ReleaseNoteDraftService releaseNoteDraftService;
+
+    /**
+     * 根据上次成功发布到当前分支的提交范围生成发布说明草稿。
+     * 只读接口，不写库，也不创建构建或发布任务。
+     */
+    @PostMapping("/release-note-draft")
+    public ApiResponse<ReleaseNoteDraftResponse> releaseNoteDraft(
+            @Valid @RequestBody ReleaseNoteDraftRequest request) {
+        return ApiResponse.success(releaseNoteDraftService.generate(request));
+    }
 
     /** 按应用、环境和状态分页查询发布申请。 */
     @GetMapping
@@ -246,9 +262,9 @@ public class ReleaseApplicationController {
     }
 
     /** 查询构建配置指定分支的最新一次提交,仅用于确认在线打包的发布内容。 */
-    @GetMapping("/options/build-configs/{buildConfigId}/branch-commit")
-    public ApiResponse<GitCommitInfoResponse> branchCommit(@PathVariable Long buildConfigId,
+    @GetMapping("/options/build-configs/{buildConfigId}/branch-inspect")
+    public ApiResponse<BranchInspectResponse> branchInspect(@PathVariable Long buildConfigId,
             @RequestParam String branchName) {
-        return ApiResponse.success(releaseApplicationService.getBuildConfigBranchCommit(buildConfigId, branchName));
+        return ApiResponse.success(releaseApplicationService.getBuildConfigBranchContext(buildConfigId, branchName));
     }
 }

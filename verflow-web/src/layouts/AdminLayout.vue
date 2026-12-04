@@ -87,10 +87,6 @@ async function logout(): Promise<void> {
           </el-menu-item>
         </el-menu-item-group>
         <el-menu-item-group title="平台设置">
-          <el-menu-item index="/global-config">
-            <el-icon><Setting /></el-icon>
-            <template #title>全局配置</template>
-          </el-menu-item>
           <el-menu-item index="/users">
             <el-icon><User /></el-icon>
             <template #title>用户管理</template>
@@ -98,6 +94,10 @@ async function logout(): Promise<void> {
           <el-menu-item index="/operation-logs">
             <el-icon><List /></el-icon>
             <template #title>操作日志</template>
+          </el-menu-item>
+          <el-menu-item index="/global-config">
+            <el-icon><Setting /></el-icon>
+            <template #title>全局配置</template>
           </el-menu-item>
         </el-menu-item-group>
       </el-menu>

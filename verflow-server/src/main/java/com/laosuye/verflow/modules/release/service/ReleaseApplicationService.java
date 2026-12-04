@@ -25,7 +25,7 @@ import com.laosuye.verflow.modules.environment.service.EnvironmentService;
 import com.laosuye.verflow.modules.host.entity.Host;
 import com.laosuye.verflow.modules.host.mapper.HostMapper;
 import com.laosuye.verflow.modules.system.service.SysUserService;
-import com.laosuye.verflow.modules.release.dto.GitCommitInfoResponse;
+import com.laosuye.verflow.modules.release.dto.BranchInspectResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
@@ -146,9 +146,9 @@ public class ReleaseApplicationService {
     /** 远程分支查询服务,用于在线打包来源选择分支。 */
     @Autowired
     private GitBranchService gitBranchService;
-    /** 分支提交查询服务,用于在线打包来源展示与保存提交快照。 */
+    /** 分支上下文查询服务,一次拉取同时提供最新提交与提交范围。 */
     @Autowired
-    private GitCommitInspectService gitCommitInspectService;
+    private BranchContextService branchContextService;
 
     /**
      * 按应用、环境、状态分页查询发布申请。
@@ -717,16 +717,18 @@ public class ReleaseApplicationService {
     }
 
     /**
-     * 查询构建配置指定分支的最新一次提交,仅用于确认发布内容,不创建构建任务。
+     * 查询构建配置指定分支的上下文：最新一次提交与提交范围概况。
+     * 只读取仓库信息，不创建构建任务；页面据此确认发布内容并生成发布说明。
      *
      * @param buildConfigId 构建配置主键
      * @param branchName 分支名称
-     * @return 分支最新提交信息
+     * @return 最新提交与提交范围概况
      */
-    public GitCommitInfoResponse getBuildConfigBranchCommit(Long buildConfigId, String branchName) {
-        BuildConfigResponse buildConfig = getEnabledBuildConfig(buildConfigId);
-        return gitCommitInspectService.inspect(buildConfig.id(), buildConfig.repositoryUrl(),
-                buildConfig.gitCredentialId(), branchName);
+    public BranchInspectResponse getBuildConfigBranchContext(Long buildConfigId, String branchName) {
+        BranchInspectResult context = branchContextService.inspect(buildConfigId, branchName);
+        GitCommitRange range = context.range();
+        return new BranchInspectResponse(context.commit(), range.commitCount(), range.baseCommitId(),
+                range.baseResolved(), range.warning());
     }
 
     /** 获取启用状态的构建配置，避免在线打包读取已停用配置的仓库和凭证。 */

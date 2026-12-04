@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { ArrowLeft, QuestionFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, Loading, QuestionFilled } from '@element-plus/icons-vue'
 import { getRequestErrorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { formatDateTime } from '@/utils/format'
@@ -13,12 +13,14 @@ import {
   fetchReleaseApplication,
   fetchReleaseConfigHosts,
   fetchReleaseConfigOptions,
+  fetchReleaseNoteDraft,
   updateReleaseApplication,
 } from '@/api/release'
 import type {
   ReleaseApplication,
   ReleaseConfigOption,
   ReleaseHostSnapshot,
+  ReleaseNoteDraft,
   ReleasePackageSelection,
   ReleasePackageSourceType,
   ReleaseApplicationUpdatePayload,
@@ -77,6 +79,23 @@ const form = reactive({
   description: '',
   rollbackDescription: '',
 })
+
+/** 发布说明草稿生成中状态。 */
+const draftLoading = ref(false)
+/** 已应用草稿的来源与提交条数展示文案。 */
+const draftSourceLabel = ref('')
+/** 草稿的范围提示或生成失败提示。 */
+const draftWarning = ref('')
+/** 待应用的草稿：说明字段已有内容时不自动覆盖,由用户确认后再写入。 */
+const pendingDraft = ref<ReleaseNoteDraft | null>(null)
+/** 草稿请求序号：切换分支或配置后丢弃先发后到的过期响应。 */
+let draftRequestSeq = 0
+/** 最近一次已发起生成的「构建配置:分支」，避免同一组合被重复请求。 */
+let lastDraftKey = ''
+/** 草稿生成的防抖句柄：连续切换分支时只保留最后一次。 */
+let draftTimer: number | undefined
+/** 切换分支到发起生成的防抖间隔，短到用户无感、又能滤掉连续点击。 */
+const DRAFT_DEBOUNCE_MILLIS = 300
 
 /** 当前选中的发布配置。 */
 const selectedConfig = computed(
@@ -146,6 +165,16 @@ async function initialize(): Promise<void> {
   form.content = ''
   form.description = ''
   form.rollbackDescription = ''
+  draftRequestSeq += 1
+  lastDraftKey = ''
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer)
+    draftTimer = undefined
+  }
+  draftLoading.value = false
+  draftSourceLabel.value = ''
+  draftWarning.value = ''
+  pendingDraft.value = null
   selectedConfigId.value = null
   hostOptions.value = []
   configOptions.value = []
@@ -268,6 +297,80 @@ async function changeConfig(value: number[] | null): Promise<void> {
 /** 接收发布包选择器的选择结果。 */
 function changePackage(value: ReleasePackageSelection): void {
   packageSelection.value = value
+}
+
+/**
+ * 构建配置与分支确定后立即生成发布说明草稿。
+ *
+ * 草稿只依赖构建配置、分支与应用/环境信息，不需要“最近一次提交”查询的结果，
+ * 因此不再等提交信息返回：两次 Git 查询并行，总耗时取较大值而不是相加。
+ * 生成一次包含 Git 拉取与模型推理，连续切换分支时用短暂防抖避免重复发起。
+ */
+function handleNoteContextReady(payload: { buildConfigId: number; branchName: string }): void {
+  // 该事件只会从“在线打包”面板的分支/构建配置变更中抛出，这里不再重复判断来源类型：
+  // 父组件收到 update:modelValue 是异步的，此刻 packageSelection 可能还是上一次的值。
+  const key = `${payload.buildConfigId}:${payload.branchName}`
+  // 同一构建配置与分支只生成一次：重复请求既慢又会让说明区反复闪烁
+  if (key === lastDraftKey) return
+  lastDraftKey = key
+  if (draftTimer !== undefined) window.clearTimeout(draftTimer)
+  draftTimer = window.setTimeout(() => {
+    draftTimer = undefined
+    void generateNoteDraft(payload)
+  }, DRAFT_DEBOUNCE_MILLIS)
+}
+
+/**
+ * 按构建配置与分支生成草稿。
+ * 三个说明字段均为空时直接回填；已有内容时只保留待应用状态，避免覆盖用户已写的内容。
+ */
+async function generateNoteDraft(payload: { buildConfigId: number; branchName: string }): Promise<void> {
+  const config = selectedConfig.value
+  const seq = ++draftRequestSeq
+  draftLoading.value = true
+  pendingDraft.value = null
+  draftWarning.value = ''
+  try {
+    const draft = await fetchReleaseNoteDraft({
+      buildConfigId: payload.buildConfigId,
+      branchName: payload.branchName,
+      applicationName: config?.applicationName ?? null,
+      environmentName: config?.environmentName ?? null,
+      hostCount: form.hostIds.length,
+    })
+    if (seq !== draftRequestSeq) return
+    if (hasNoteContent()) {
+      pendingDraft.value = draft
+    } else {
+      fillDraft(draft)
+    }
+  } catch (error) {
+    if (seq !== draftRequestSeq) return
+    // 草稿只是辅助填写,失败不打断表单,只在说明区给出提示。
+    draftWarning.value = getRequestErrorMessage(error, '根据提交生成发布说明失败,请手工填写')
+  } finally {
+    if (seq === draftRequestSeq) draftLoading.value = false
+  }
+}
+
+/** 判断三个说明字段是否已有内容。 */
+function hasNoteContent(): boolean {
+  return Boolean(form.content.trim() || form.description.trim() || form.rollbackDescription.trim())
+}
+
+/** 把草稿写入三个说明字段，并记录来源与范围提示。 */
+function fillDraft(draft: ReleaseNoteDraft): void {
+  form.content = draft.content
+  form.description = draft.description
+  form.rollbackDescription = draft.rollbackDescription
+  draftSourceLabel.value = `${draft.sourceLabel} · ${draft.commitCount} 条提交`
+  draftWarning.value = draft.warning ?? ''
+  pendingDraft.value = null
+}
+
+/** 用户确认后覆盖已有说明内容。 */
+function applyPendingDraft(): void {
+  if (pendingDraft.value) fillDraft(pendingDraft.value)
 }
 
 /** 判断当前来源是否已选择完整的发布包。 */
@@ -599,12 +702,28 @@ function emptyPackageSelection(): ReleasePackageSelection {
           :environment-id="selectedConfig?.environmentId ?? null"
           :initial-selection="isEdit ? initialPackageSelection : null"
           @update:model-value="changePackage"
+          @note-context-ready="handleNoteContextReady"
         />
       </div>
     </section>
     <section class="form-section">
-      <h2>发布说明</h2>
-      <p>说明内容随申请快照保存,便于后续执行与回滚时追溯。</p>
+      <div class="note-head">
+        <div>
+          <h2>发布说明</h2>
+          <p>说明内容随申请快照保存,便于后续执行与回滚时追溯。</p>
+        </div>
+        <div class="note-status">
+          <span v-if="draftLoading" class="note-loading">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            正在分析提交并生成
+          </span>
+          <template v-else>
+            <el-tag v-if="draftSourceLabel" size="small" type="success" effect="light">{{ draftSourceLabel }}</el-tag>
+            <el-button v-if="pendingDraft" link type="primary" @click="applyPendingDraft">应用新草稿</el-button>
+          </template>
+        </div>
+      </div>
+      <p v-if="draftWarning" class="note-warning">{{ draftWarning }}</p>
       <el-form :model="form" label-width="104px" class="form-content">
         <el-form-item>
           <template #label>
@@ -675,6 +794,11 @@ function emptyPackageSelection(): ReleasePackageSelection {
 .edit-summary > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; font-size: 13px; }
 .edit-summary span { color: #94a3b8; }
 .edit-summary strong { color: #172033; font-weight: 500; overflow-wrap: anywhere; }
+/* 发布说明区：左侧标题说明，右侧草稿生成状态，避免生成提示挤占输入框。 */
+.note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.note-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 2px; font-size: 12px; color: #64748b; }
+.note-loading { display: inline-flex; align-items: center; gap: 6px; }
+.note-warning { margin: 4px 0 0; color: #b45309; font-size: 12px; }
 .form-content { max-width: 100%; }
 .form-section .form-content { display: block; }
 .form-select { width: 100%; }

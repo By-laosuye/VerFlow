@@ -8,7 +8,7 @@ import { fetchBuildConfigs } from '@/api/delivery'
 import type { BuildConfig } from '@/api/delivery'
 import {
   fetchReleaseArtifactOptions,
-  fetchReleaseBuildConfigBranchCommit,
+  fetchReleaseBuildConfigBranchContext,
   fetchReleaseBuildConfigBranches,
   fetchReleaseHistoryPackages,
   uploadReleasePackage,
@@ -37,7 +37,14 @@ const props = defineProps<{
   initialSelection?: ReleasePackageSelection | null
 }>()
 
-const emit = defineEmits<{ 'update:modelValue': [value: ReleasePackageSelection] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: ReleasePackageSelection]
+  /**
+   * 构建配置与分支确定后立即通知父组件开始生成发布说明草稿。
+   * 草稿生成不依赖“最新提交”查询的结果，两者互不依赖，因此不等提交返回就先发出去。
+   */
+  'note-context-ready': [value: { buildConfigId: number; branchName: string }]
+}>()
 
 /** 当前选中的来源标签页。 */
 const activeTab = ref<ReleasePackageSourceType>('UPLOAD')
@@ -411,7 +418,12 @@ async function changeBuildConfig(): Promise<void> {
   await Promise.all([loadBranches(), defaultBranch ? changeBranch() : Promise.resolve()])
 }
 
-/** 切换分支后重新读取最新提交信息,失败时清空提交快照避免保存过期数据。 */
+/**
+ * 切换分支后读取分支上下文（最新提交 + 提交范围概况）。
+ * 两份数据由服务端一次拉取得出，取出后再通知父组件生成草稿：
+ * 草稿按同一「构建配置+分支」读取，命中服务端刚写入的缓存，不会再访问远端仓库。
+ * 失败时清空提交快照，避免保存过期数据。
+ */
 async function changeBranch(): Promise<void> {
   const branch = branchName.value.trim()
   branchCommit.value = null
@@ -423,9 +435,13 @@ async function changeBranch(): Promise<void> {
   const seq = ++commitRequestSeq
   loadingCommit.value = true
   try {
-    const commit = await fetchReleaseBuildConfigBranchCommit(selectedBuildConfigId.value, branch)
+    const context = await fetchReleaseBuildConfigBranchContext(selectedBuildConfigId.value, branch)
     if (seq !== commitRequestSeq) return
-    branchCommit.value = commit
+    branchCommit.value = context.commit
+    // 上下文就绪后通知父组件异步生成草稿，不阻塞提交面板的展示。
+    if (selectedBuildConfigId.value) {
+      emit('note-context-ready', { buildConfigId: selectedBuildConfigId.value, branchName: branch })
+    }
   } catch (error) {
     if (seq !== commitRequestSeq) return
     ElMessage.error(getRequestErrorMessage(error, '读取分支最新提交失败'))
