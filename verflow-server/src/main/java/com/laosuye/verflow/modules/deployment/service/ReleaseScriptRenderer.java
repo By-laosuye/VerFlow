@@ -82,6 +82,10 @@ public class ReleaseScriptRenderer {
             DeploymentScriptConfig config) {
         String jvmArgs = jvmArguments(config);
         String stopWait = String.valueOf(stopWaitSeconds(config));
+        // 日志块为空时（应用自管或未配置日志路径），后台进程必须自行断开输出管道，
+        // 否则 Java 进程会一直持有 SSH 通道的 stdout/stderr，导致平台执行脚本无法结束
+        String logBlock = logBlock(applicationName, logPath, config);
+        String processOutput = logBlock.isEmpty() ? " >/dev/null 2>&1" : "";
         // 制品名可能由平台以环境变量注入为相对名，统一补成绝对路径后再用于进程匹配，
         // 避免同一台机器上不同目录的同名 JAR 被误杀
         String appJarBlock = "APP_JAR=\"${APP_JAR:-}\"\n"
@@ -97,7 +101,7 @@ public class ReleaseScriptRenderer {
         script.append("#!/bin/sh\n");
         script.append(header(applicationName));
         script.append("set -u\n\n");
-        script.append(logBlock(applicationName, logPath));
+        script.append(logBlock);
         script.append("APP_HOME='").append(deployPath).append("'\n");
         script.append(javaHomeExport(config));
         script.append(JAVA_BIN_BLOCK);
@@ -131,7 +135,7 @@ public class ReleaseScriptRenderer {
         script.append("# 先停止旧进程，再启动新进程\n");
         script.append("stop_app\n\n");
         script.append("echo \"[verflow] 启动 $APP_JAR\"\n");
-        script.append("nohup \"$JAVA_BIN\" $JVM_OPTS -jar \"$APP_JAR\" &\n");
+        script.append("nohup \"$JAVA_BIN\" $JVM_OPTS -jar \"$APP_JAR\"").append(processOutput).append(" &\n");
         script.append("sleep 2\n");
         script.append("NEW_PIDS=$(pgrep -f \"$APP_JAR\" 2>/dev/null || true)\n");
         script.append("if [ -n \"$NEW_PIDS\" ]; then\n");
@@ -159,7 +163,7 @@ public class ReleaseScriptRenderer {
         script.append("#!/bin/sh\n");
         script.append(header(applicationName));
         script.append("set -u\n\n");
-        script.append(logBlock(applicationName, logPath));
+        script.append(logBlock(applicationName, logPath, config));
         script.append("CATALINA_HOME='").append(catalinaHome).append("'\n");
         script.append("STARTUP_BIN=\"$CATALINA_HOME/").append(startupScript).append("\"\n");
         script.append("SHUTDOWN_BIN=\"$CATALINA_HOME/").append(shutdownScript).append("\"\n");
@@ -230,17 +234,19 @@ public class ReleaseScriptRenderer {
     }
 
     /**
-     * 日志块：由脚本自己把输出重定向到发布配置的日志路径。
+     * 日志块：仅「平台托管」模式下由脚本把输出重定向到发布配置的日志路径。
      * 平台执行脚本时不再指定日志，只负责把脚本丢到后台，
      * 因此手工在主机上直接执行脚本与平台执行的行为完全一致。
+     * 「应用自管」模式下返回空串：应用自己（如 logback）写日志文件，脚本不接管输出，避免两个写者争抢同一文件。
      * 代价是日志路径写进了脚本，改路径要重新生成脚本（页面可编辑脚本兜底）。
      *
      * @param applicationName 应用名称，写入每次执行的分隔标记
      * @param logPath 服务日志绝对路径，为空时不重定向
-     * @return 脚本片段
+     * @param config 脚本参数，其中的日志方式决定是否生成重定向
+     * @return 脚本片段，应用自管或未配置日志路径时为空串
      */
-    private String logBlock(String applicationName, String logPath) {
-        if (logPath == null || logPath.isBlank()) return "";
+    private String logBlock(String applicationName, String logPath, DeploymentScriptConfig config) {
+        if (!isPlatformLogMode(config) || logPath == null || logPath.isBlank()) return "";
         String app = blankToDefault(applicationName, "-");
         return "# 服务日志：由脚本自己重定向，平台执行时不再指定日志；手工执行时终端无输出，用 tail -f 查看\n"
                 // 路径写死在脚本里:执行链路上不再有第二个地方指定日志,排查时只看脚本即可
@@ -260,13 +266,22 @@ public class ReleaseScriptRenderer {
                 + "\n";
     }
 
+    /**
+     * 是否由平台脚本接管日志输出。
+     * 历史配置没有日志方式字段时按平台托管处理，保证旧配置行为不变。
+     */
+    private boolean isPlatformLogMode(DeploymentScriptConfig config) {
+        String mode = config.logMode();
+        return mode == null || mode.isBlank() || DeploymentScriptConfig.LOG_MODE_PLATFORM.equals(mode.trim());
+    }
+
     /** 统一脚本头注释，标明来源、用途与生成时间，避免运维误以为可手工维护。 */
     private String header(String applicationName) {
         return "# 由 VerFlow 发布平台生成｜应用：" + blankToDefault(applicationName, "-")
                 + "｜生成时间：" + LocalDateTime.now().format(TIMESTAMP) + "\n"
                 + "# 每次发布会覆盖本文件，请勿在此文件内手工修改。\n"
                 + "# 执行方式：先停止旧进程，再启动新进程。\n"
-                + "# 日志：脚本自己把输出重定向到发布配置的日志路径，平台执行时不再指定日志。\n";
+                + "# 日志：按发布配置选择由脚本重定向输出，或由应用自身写入日志文件。\n";
     }
 
     /** 停止等待秒数，缺省 20 秒，并收敛到合法区间。 */

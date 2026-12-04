@@ -21,6 +21,8 @@ const props = defineProps<{
   deployDirectory: string;
   /** 日志路径，会被写进脚本由脚本自己重定向。 */
   logPath: string;
+  /** 当前发布配置所属环境，其 Spring Profile 参数会自动带入生成的脚本。 */
+  environmentId: number | null;
   /** 发布配置中手工填写的启动脚本名，非空时在弹框里提示将不再被执行。 */
   startScript: string;
   /** 配置里已保存的启动脚本，仅用于打开时回显，不会因此变成「手动覆盖」。 */
@@ -78,6 +80,7 @@ function defaultConfig(type: "JAR" | "WAR"): DeploymentScriptConfig {
     catalinaHome: "",
     startupScript: type === "WAR" ? "bin/startup.sh" : "",
     shutdownScript: type === "WAR" ? "bin/shutdown.sh" : "",
+    logMode: "PLATFORM",
   };
 }
 
@@ -133,6 +136,8 @@ function applyConfig(source: DeploymentScriptConfig | null): void {
   draft.catalinaHome = source?.catalinaHome ?? "";
   draft.startupScript = source?.startupScript || fallback.startupScript;
   draft.shutdownScript = source?.shutdownScript || fallback.shutdownScript;
+  // 历史配置没有日志方式字段时按平台托管回显，与后端默认值保持一致
+  draft.logMode = source?.logMode ?? fallback.logMode;
 }
 
 /** 当前表单对应的脚本参数，生成与保存共用同一份。 */
@@ -180,6 +185,7 @@ async function generate(): Promise<boolean> {
       serviceRoot: props.serviceRoot,
       deployDirectory: props.deployDirectory,
       logPath: props.logPath,
+      environmentId: props.environmentId,
       scriptConfig: currentConfig(),
     });
     scriptText.value = result.scriptContent;
@@ -248,21 +254,23 @@ async function disable(): Promise<void> {
   <el-dialog
     v-model="visible"
     title="脚本配置"
-    width="560px"
+    width="600px"
     align-center
     :close-on-click-modal="false"
   >
     <div class="script-body">
       <p class="dialog-tip">
-        每次发布会覆盖目标主机脚本目录下的 start.sh，脚本内含「先停止再启动」，
-        并把输出重定向到「日志路径」那一栏填的文件；平台执行时不再另外指定日志，删掉日志段就等于不记日志。
+        发布会覆盖目标主机的 start.sh（先停后启）；环境里的 Spring Profile 自动带入启动参数。
       </p>
       <p v-if="startScript" class="manual-tip">
         当前启动脚本是手工编写的「{{ startScript }}」，点确定后平台会改用脚本目录下的
         start.sh，原脚本不再被执行。
       </p>
 
-      <p class="section-title">启动参数</p>
+      <p class="section-title">
+        启动参数
+        <span class="section-hint">-D 用「=」连接，其余直接拼接</span>
+      </p>
       <div class="jvm-list">
         <div v-for="(row, index) in jvmRows" :key="index" class="jvm-row">
           <el-input v-model="row.flag" placeholder="参数，例如 -Xmx" />
@@ -275,13 +283,25 @@ async function disable(): Promise<void> {
           />
         </div>
         <el-button class="jvm-add" @click="addJvmRow">+ 添加参数</el-button>
-        <p class="field-tip">-D 开头的按「参数=值」拼接，其余按「参数值」拼接</p>
       </div>
 
       <div class="section-divider"></div>
 
       <p class="section-title">运行方式</p>
-      <el-form :model="draft" label-width="84px">
+      <el-form :model="draft" label-width="96px">
+        <el-form-item label="日志方式">
+          <el-radio-group v-model="draft.logMode" class="log-mode-radio">
+            <el-radio value="PLATFORM">平台托管</el-radio>
+            <el-radio value="APPLICATION">应用自管</el-radio>
+          </el-radio-group>
+          <p class="field-tip log-mode-tip">
+            {{
+              draft.logMode === 'PLATFORM'
+                ? '脚本输出写入「日志路径」'
+                : '应用自己写日志，平台只读不写'
+            }}
+          </p>
+        </el-form-item>
         <el-form-item v-if="applicationType === 'WAR'" label="容器目录" required>
           <el-input v-model="draft.catalinaHome" placeholder="例如 /opt/tomcat" />
         </el-form-item>
@@ -357,36 +377,48 @@ async function disable(): Promise<void> {
 .script-body {
   display: flex;
   flex-direction: column;
-  max-height: 60vh;
+  max-height: 68vh;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 8px;
 }
 .dialog-tip {
-  margin: 0 0 16px;
+  margin: 0 0 20px;
   color: #718096;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.7;
 }
 .manual-tip {
-  margin: -8px 0 16px;
+  margin: -8px 0 18px;
   color: #d98b00;
   font-size: 12px;
   line-height: 1.6;
 }
 .section-title {
-  margin: 0 0 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 12px;
   color: #8a94a6;
   font-size: 12px;
+}
+.section-hint {
+  color: #a0aec0;
+}
+.log-mode-radio {
+  display: flex;
+  gap: 20px;
+  height: 32px;
+  align-items: center;
 }
 .jvm-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 .jvm-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 .jvm-row :deep(.el-input) {
   flex: 1;
@@ -404,14 +436,14 @@ async function disable(): Promise<void> {
   color: #8a94a6;
 }
 .section-divider {
-  margin: 16px 0;
+  margin: 22px 0;
   border-top: 1px solid #edf1f7;
 }
 .stop-wait-input {
-  width: 96px;
+  width: 104px;
 }
 .unit {
-  margin-left: 8px;
+  margin-left: 10px;
   color: #8a94a6;
   font-size: 12px;
 }
@@ -419,20 +451,27 @@ async function disable(): Promise<void> {
   margin: 0;
   color: #a0aec0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
+}
+/* form-item 的内容区是 flex 容器，说明文字需独占一行，避免挤在单选按钮右侧 */
+.log-mode-tip {
+  flex-basis: 100%;
+  width: 100%;
+  margin-top: 10px;
+  line-height: 1.6;
 }
 .container-tip {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   color: #d98b00;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 .script-summary {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
-  padding: 8px 12px;
+  gap: 10px;
+  margin-top: 22px;
+  padding: 10px 14px;
   border-radius: 6px;
   background: #f7f9fc;
   font-size: 12px;
@@ -450,7 +489,7 @@ async function disable(): Promise<void> {
   color: #b26a00;
 }
 .preview-error {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   color: #d14343;
   font-size: 12px;
 }

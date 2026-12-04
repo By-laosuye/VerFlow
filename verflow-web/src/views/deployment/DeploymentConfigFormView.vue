@@ -768,6 +768,7 @@ onMounted(initialize);
       :service-root="valueOf('serviceRoot')"
       :deploy-directory="valueOf('deployDirectory')"
       :log-path="valueOf('logPath')"
+      :environment-id="form.environmentId"
       :start-script="valueOf('startScript')"
       :saved-script="savedScriptContent"
       :can-disable="!editingId"

@@ -17,8 +17,15 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
  * @param catalinaHome 容器安装根目录绝对路径，仅 WAR 使用
  * @param startupScript 容器启动脚本，相对 catalinaHome，仅 WAR 使用
  * @param shutdownScript 容器停止脚本，相对 catalinaHome，仅 WAR 使用
+ * @param logMode 日志方式：PLATFORM-脚本接管 stdout/stderr 写入日志路径，APPLICATION-应用自身写日志，平台只读日志路径
  * @author laosuye
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record DeploymentScriptConfig(String flavor, String javaHome, String jvmOpts, Integer stopWaitSeconds,
-        String catalinaHome, String startupScript, String shutdownScript) { }
+        String catalinaHome, String startupScript, String shutdownScript, String logMode) {
+
+    /** 平台托管日志：由脚本把进程输出重定向到日志路径，适用于自身不写日志文件的程序。 */
+    public static final String LOG_MODE_PLATFORM = "PLATFORM";
+    /** 应用自管日志：应用自己（如 logback）写日志文件，脚本不接管输出，平台只读取日志路径。 */
+    public static final String LOG_MODE_APPLICATION = "APPLICATION";
+}

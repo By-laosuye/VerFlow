@@ -33,13 +33,18 @@ const emit = defineEmits<{ regenerate: [] }>();
 const gutterRef = ref<HTMLElement>();
 const validating = ref(false);
 const validation = ref<DeploymentScriptValidateResult | null>(null);
+/** 打开编辑器时的内容快照，供「取消」恢复，避免误编辑被 v-model 直接同步出去。 */
+const contentSnapshot = ref("");
 
 const lineCount = computed(() => content.value.split("\n").length);
 const charCount = computed(() => content.value.length);
 
 watch(visible, (opened) => {
-  // 每次打开都重置校验结果，避免拿上一次的结论误导
-  if (opened) validation.value = null;
+  // 每次打开都重置校验结果，避免拿上一次的结论误导；同时记下内容用于取消时恢复
+  if (opened) {
+    validation.value = null;
+    contentSnapshot.value = content.value;
+  }
 });
 
 /** 行号随编辑区滚动，长脚本时不会错位。 */
@@ -92,7 +97,13 @@ function regenerate(): void {
   emit("regenerate");
 }
 
-/** 关闭编辑器：内容已通过 v-model 同步给上层，最终是否保存由外层弹框的「确定」决定。 */
+/** 取消编辑：恢复到打开编辑器时的内容，是否保存仍由外层弹框的「确定」决定。 */
+function cancel(): void {
+  content.value = contentSnapshot.value;
+  visible.value = false;
+}
+
+/** 完成编辑：内容已通过 v-model 同步给上层，最终是否保存由外层弹框的「确定」决定。 */
 function close(): void {
   visible.value = false;
 }
@@ -162,6 +173,7 @@ function close(): void {
           </el-button>
         </div>
         <div class="footer-right">
+          <el-button @click="cancel">取消</el-button>
           <el-button type="primary" @click="close">完成</el-button>
         </div>
       </div>

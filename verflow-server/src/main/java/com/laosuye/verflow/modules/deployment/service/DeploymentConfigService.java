@@ -186,6 +186,7 @@ public class DeploymentConfigService {
             throw new IllegalArgumentException("请先填写以 / 开头的服务根目录，再生成启动脚本");
         }
         DeploymentScriptConfig config = normalizeScriptConfig(applicationType, request.scriptConfig());
+        config = withEnvironmentProfile(request.environmentId(), config);
         String deployPath = joinPath(serviceRoot, request.deployDirectory());
         // 日志路径与部署阶段共用同一套解析规则:脚本自己重定向,页面看到的路径必须与执行时完全一致
         String logPath = ReleaseDeployPlan.resolveLogPath(serviceRoot, request.logPath());
@@ -310,6 +311,7 @@ public class DeploymentConfigService {
         }
         validateJavaHome(config.javaHome());
         validateJvmOptions(config.jvmOpts());
+        validateLogMode(config.logMode());
         if (config.stopWaitSeconds() != null && (config.stopWaitSeconds() < 1 || config.stopWaitSeconds() > 120)) {
             throw new IllegalArgumentException("停止等待秒数必须在 1 到 120 之间");
         }
@@ -320,6 +322,20 @@ public class DeploymentConfigService {
             }
             validateRelativeScript(config.startupScript(), "容器启动脚本");
             validateRelativeScript(config.shutdownScript(), "容器停止脚本");
+        }
+    }
+
+    /**
+     * 校验日志方式。
+     * 老配置没有这个字段，留空按「平台托管」兼容；显式填写时只接受两种枚举值，
+     * 避免非法值进入脚本渲染后悄悄走错分支。
+     */
+    private void validateLogMode(String logMode) {
+        if (logMode == null || logMode.isBlank()) return;
+        String mode = logMode.trim();
+        if (!DeploymentScriptConfig.LOG_MODE_PLATFORM.equals(mode)
+                && !DeploymentScriptConfig.LOG_MODE_APPLICATION.equals(mode)) {
+            throw new IllegalArgumentException("日志方式只能为 PLATFORM 或 APPLICATION");
         }
     }
 
@@ -384,9 +400,10 @@ public class DeploymentConfigService {
     /**
      * 按配置参数渲染启动脚本。
      * 路径规则与发布执行阶段保持一致：部署目录相对服务根目录，留空表示服务根目录本身。
+     * 环境的 Spring Profile 参数在这里合并，保证保存的脚本与预览结果一致。
      */
     private DeploymentScriptPreviewResponse renderScripts(String applicationType, String applicationName,
-            List<DeploymentConfigVariableRequest> variables, DeploymentScriptConfig config) {
+            Long environmentId, List<DeploymentConfigVariableRequest> variables, DeploymentScriptConfig config) {
         Map<String, String> values = new HashMap<>();
         if (variables != null) {
             for (DeploymentConfigVariableRequest variable : variables) {
@@ -401,7 +418,24 @@ public class DeploymentConfigService {
         String deployPath = joinPath(serviceRoot, values.get("deployDirectory"));
         // 与发布执行阶段同一个解析函数,避免页面上看到的日志路径与脚本里写死的路径不一致
         String logPath = ReleaseDeployPlan.resolveLogPath(serviceRoot, values.get("logPath"));
+        config = withEnvironmentProfile(environmentId, config);
         return releaseScriptRenderer.render(applicationType, applicationName, deployPath, logPath, config);
+    }
+
+    /**
+     * 把环境配置的 Spring Profile 启动参数并入 JVM 参数。
+     * 环境里已配置且用户启动参数里没写同名参数时才追加，避免两处真相；
+     * 用户显式填写的启动参数优先，符合「环境提供默认值、应用参数可覆盖」的直觉。
+     */
+    private DeploymentScriptConfig withEnvironmentProfile(Long environmentId, DeploymentScriptConfig config) {
+        if (environmentId == null || config == null) return config;
+        String springProfile = environmentService.getRequiredEnvironment(environmentId).getSpringProfile();
+        if (springProfile == null || springProfile.isBlank()) return config;
+        String jvmOpts = config.jvmOpts() == null ? "" : config.jvmOpts().trim();
+        if (jvmOpts.contains("spring.profiles.active")) return config;
+        String merged = jvmOpts.isEmpty() ? springProfile.trim() : jvmOpts + " " + springProfile.trim();
+        return new DeploymentScriptConfig(config.flavor(), config.javaHome(), merged, config.stopWaitSeconds(),
+                config.catalinaHome(), config.startupScript(), config.shutdownScript(), config.logMode());
     }
 
     /** 拼接服务根目录与相对目录，保留与部署阶段一致的归一化结果。 */
@@ -479,7 +513,7 @@ public class DeploymentConfigService {
             return normalized;
         }
         return renderScripts(application.getApplicationType(), application.getApplicationName(),
-                request.variables(), scriptConfig).scriptContent();
+                request.environmentId(), request.variables(), scriptConfig).scriptContent();
     }
 
     /** 归一化脚本参数：补齐脚本形态与各默认值，保证落库与渲染使用同一份参数。 */
@@ -493,7 +527,9 @@ public class DeploymentConfigService {
                 config.stopWaitSeconds() == null ? 20 : config.stopWaitSeconds(),
                 blankToNull(config.catalinaHome()),
                 blankToNull(config.startupScript()),
-                blankToNull(config.shutdownScript()));
+                blankToNull(config.shutdownScript()),
+                config.logMode() == null || config.logMode().isBlank()
+                        ? DeploymentScriptConfig.LOG_MODE_PLATFORM : config.logMode().trim());
     }
 
     /** 空白字符串统一存为空值，避免出现无意义的空串参数。 */

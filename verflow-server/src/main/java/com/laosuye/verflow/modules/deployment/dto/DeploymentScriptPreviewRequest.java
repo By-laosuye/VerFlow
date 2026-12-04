@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Size;
  * @param serviceRoot 服务根目录绝对路径
  * @param deployDirectory 部署目录相对路径，留空表示服务根目录
  * @param logPath 日志路径，写进脚本由脚本自己重定向；留空使用默认值
+ * @param environmentId 发布配置所属环境，用于把环境里配置的 Spring Profile 参数带入脚本
  * @param scriptConfig 脚本参数
  * @author laosuye
  */
@@ -22,4 +23,5 @@ public record DeploymentScriptPreviewRequest(
         @Size(max = 512, message = "服务根目录不能超过512个字符") String serviceRoot,
         @Size(max = 128, message = "部署目录不能超过128个字符") String deployDirectory,
         @Size(max = 512, message = "日志路径不能超过512个字符") String logPath,
+        Long environmentId,
         @Valid DeploymentScriptConfig scriptConfig) { }

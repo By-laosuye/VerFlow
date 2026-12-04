@@ -46,6 +46,8 @@ export interface DeploymentConfigHost { id: number; hostName: string; hostAddres
 
 /** 脚本形态：JAR 独立进程，或重启外部 Tomcat 容器。 */
 export type DeploymentScriptFlavor = 'JAVA_PROCESS' | 'TOMCAT_CONTAINER'
+/** 日志方式：PLATFORM-脚本接管输出写入日志路径；APPLICATION-应用自身写日志，平台只读。 */
+export type DeploymentLogMode = 'PLATFORM' | 'APPLICATION'
 
 /**
  * 平台生成启动脚本的参数。
@@ -60,6 +62,7 @@ export interface DeploymentScriptConfig {
   catalinaHome: string
   startupScript: string
   shutdownScript: string
+  logMode: DeploymentLogMode
 }
 
 /** 脚本预览结果：单脚本，内含先停止旧进程再启动。 */
@@ -76,6 +79,8 @@ export interface DeploymentScriptPreviewPayload {
   deployDirectory: string
   /** 日志路径，会写进脚本由脚本自己重定向；留空使用默认值。 */
   logPath: string
+  /** 当前发布配置所属环境，用于带入环境里配置的 Spring Profile 参数。 */
+  environmentId: number | null
   scriptConfig: DeploymentScriptConfig
 }
 
