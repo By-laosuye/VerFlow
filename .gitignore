@@ -9,6 +9,10 @@ verflow-server/target/
 verflow-web/node_modules/
 verflow-web/dist/
 
+# Python（本地开发控制面板）
+__pycache__/
+*.pyc
+
 # IDE 与系统文件
 .idea/
 .vscode/
