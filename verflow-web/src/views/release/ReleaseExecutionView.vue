@@ -637,7 +637,18 @@ function tagType(status: string): 'success' | 'warning' | 'danger' | 'info' | 'p
   if (status === '失败' || status === '超时') return 'danger'
   if (status === '执行中') return 'primary'
   if (status === '待排队') return 'warning'
+  if (status === '未执行') return 'info'
   return 'info'
+}
+
+/**
+ * 主机状态展示：发布已进入终态但主机仍停在「待排队」的历史记录统一显示为「未执行」。
+ * 发布在打包、前检查等前置阶段失败时主机根本没开始部署，既不是失败也不是还在排队；
+ * 后端新写入的数据本身已标记为未执行，这里主要兼容改造前的历史记录。
+ */
+function hostDisplayStatus(status: string): string {
+  if (status === '待排队' && terminal.value) return '未执行'
+  return status
 }
 
 /** 耗时展示。 */
@@ -854,7 +865,9 @@ function backupNamedByExecutionNo(path: string): boolean {
             <template #default="{ row }">
               <span class="host-status">
                 <el-icon v-if="row.status === '执行中'" class="is-loading"><Loading /></el-icon>
-                <el-tag size="small" :type="tagType(row.status)">{{ row.status }}</el-tag>
+                <el-tag size="small" :type="tagType(hostDisplayStatus(row.status))">
+                  {{ hostDisplayStatus(row.status) }}
+                </el-tag>
               </span>
             </template>
           </el-table-column>

@@ -74,8 +74,8 @@ public class ReleaseExecutionService {
     private static final DateTimeFormatter EXECUTION_NO_FORMAT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     /** 失败原因最大长度,与数据库字段长度保持一致。 */
     private static final int MAX_REASON_LENGTH = 500;
-    /** 未开始主机的状态说明。 */
-    private static final String PENDING_REASON_PREFIX = "未执行：";
+    /** 未开始主机的失败原因前缀。 */
+    private static final String PENDING_REASON_PREFIX = "未开始执行：";
     /** 日志详情单次返回的最大字节数,超出时返回尾部内容并提供完整下载。 */
     private static final long MAX_FULL_LOG_BYTES = 2L * 1024 * 1024;
 
@@ -328,13 +328,13 @@ public class ReleaseExecutionService {
             markUnstartedHosts(id, ReleaseStatus.CANCELLED.getValue(), "取消前未开始执行");
             finish(application, resolvedLogFile, ReleaseStatus.CANCELLED.getValue(), null, "发布已取消");
         } catch (ReleaseTimeoutException exception) {
-            markUnstartedHosts(id, ReleaseStatus.WAITING.getValue(), PENDING_REASON_PREFIX + exception.getMessage());
+            markUnstartedHosts(id, ReleaseStatus.NOT_EXECUTED.getValue(), PENDING_REASON_PREFIX + exception.getMessage());
             finish(application, resolvedLogFile, ReleaseStatus.TIMEOUT.getValue(), exception.getMessage(), "发布超时");
         } catch (Exception exception) {
             LOGGER.error("发布执行失败 releaseApplicationId={} executionNo={}", id, application.getExecutionNo(),
                     exception);
             String reason = conciseReason(exception);
-            markUnstartedHosts(id, ReleaseStatus.WAITING.getValue(), PENDING_REASON_PREFIX + reason);
+            markUnstartedHosts(id, ReleaseStatus.NOT_EXECUTED.getValue(), PENDING_REASON_PREFIX + reason);
             finish(application, resolvedLogFile, ReleaseStatus.FAILED.getValue(), reason, "发布失败");
         } finally {
             releaseConcurrencyService.release(application.getApplicationId(), application.getEnvironmentId(),
@@ -520,7 +520,7 @@ public class ReleaseExecutionService {
         long failedCount = hosts.stream().filter(host -> HOST_FAILURE_STATUSES.contains(host.getStatus())).count();
         long unstartedCount = hosts.size() - successCount - failedCount;
         releaseLogService.append(logFile, null, ReleaseStep.FINISH.getCode(), "主机结果汇总：成功 " + successCount
-                + " 台，失败 " + failedCount + " 台，未完成 " + unstartedCount + " 台");
+                + " 台，失败 " + failedCount + " 台，未执行 " + unstartedCount + " 台");
         boolean allSucceeded = successCount == hosts.size();
         if (!allSucceeded) {
             String reason = hosts.stream()
@@ -593,7 +593,10 @@ public class ReleaseExecutionService {
         }
     }
 
-    /** 标记尚未开始的主机,取消时置为已取消,失败或超时时保留待排队并写明未执行原因。 */
+    /**
+     * 标记尚未开始的主机。取消时置为已取消；失败或超时置为未执行并写明原因，
+     * 既不能保留“待排队”（发布已终止，不会再排队），也不能标成“失败”（主机根本没有执行）。
+     */
     private void markUnstartedHosts(Long releaseApplicationId, String status, String reason) {
         for (ReleaseApplicationHost releaseHost : loadHosts(releaseApplicationId)) {
             if (!ReleaseStatus.WAITING.getValue().equals(releaseHost.getStatus())) continue;
