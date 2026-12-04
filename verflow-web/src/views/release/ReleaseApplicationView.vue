@@ -250,14 +250,11 @@ function formatPackageName(record: ReleaseApplication): string {
   return record.packageSourceType === 'ONLINE_BUILD' ? '在线打包(待构建)' : '-'
 }
 
-/** 发布包补充信息,展示来源类型、文件大小或在线打包的分支与提交快照。 */
+/**
+ * 发布包补充信息,展示来源类型与文件大小。
+ * 在线打包来源的分支与提交快照信息更细,由模板单独渲染并支持悬停查看提交说明。
+ */
 function formatPackageMeta(record: ReleaseApplication): string {
-  if (record.packageSourceType === 'ONLINE_BUILD') {
-    const parts: string[] = []
-    if (record.branchName) parts.push(`分支 ${record.branchName}`)
-    if (record.commitId) parts.push(`提交 ${record.commitId.slice(0, 12)}`)
-    return parts.length > 0 ? parts.join(' · ') : record.packageSourceLabel
-  }
   // 回滚不重新打包,沿用目标版本那份受控文件,直接说明来源比"历史包"更清楚
   if (record.taskType === 'ROLLBACK') {
     return `沿用 ${shortVersion(record.rollbackFromVersion, record.versionNo)} 的包 · ${formatFileSize(record.packageSize)}`
@@ -339,7 +336,27 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
           <template #default="{ row }">
             <div class="package-cell">
               <span class="package-name">{{ formatPackageName(row) }}</span>
-              <span class="package-meta">{{ formatPackageMeta(row) }}</span>
+              <!-- 在线打包来源:分支做成蓝色小标签,提交说明与提交号收进悬停浮层,避免长哈希挤占列宽 -->
+              <div v-if="row.packageSourceType === 'ONLINE_BUILD'" class="package-git">
+                <el-tooltip
+                  v-if="row.branchName"
+                  placement="top"
+                  popper-class="package-commit-tooltip"
+                  :show-after="150"
+                >
+                  <template #content>
+                    <p class="commit-tip-title">{{ row.commitMessage || '暂无提交说明' }}</p>
+                    <p v-if="row.commitId" class="commit-tip-meta">提交 {{ row.commitId.slice(0, 12) }}</p>
+                    <p v-if="row.commitAuthor || row.commitTime" class="commit-tip-meta">
+                      <span v-if="row.commitAuthor">提交人 {{ row.commitAuthor }}</span>
+                      <span v-if="row.commitTime">{{ formatDateTime(row.commitTime) }}</span>
+                    </p>
+                  </template>
+                  <span class="package-branch">分支 {{ row.branchName }}</span>
+                </el-tooltip>
+                <span v-else class="package-meta">{{ row.packageSourceLabel }}</span>
+              </div>
+              <span v-else class="package-meta">{{ formatPackageMeta(row) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -409,6 +426,13 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
 </template>
 
 <style scoped>
-.release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
+.release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-git { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; } .package-branch { display: inline-block; max-width: 100%; padding: 0 6px; border-radius: 4px; background: #eff6ff; color: #2563eb; font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; transition: background 0.15s; } .package-branch:hover { background: #dbeafe; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
 @media (max-width: 900px) { .release-workspace { padding: 20px 16px 28px; } .workspace-header { flex-direction: column; } .filter-item { width: 100%; } }
+</style>
+
+<style>
+/* 分支提交提示浮层渲染在 body 下,只能用全局样式约束宽度与多行排版。 */
+.package-commit-tooltip { max-width: 320px; line-height: 1.6; }
+.package-commit-tooltip .commit-tip-title { margin: 0; font-size: 12px; font-weight: 600; word-break: break-word; }
+.package-commit-tooltip .commit-tip-meta { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 4px 0 0; font-size: 12px; opacity: 0.8; }
 </style>
