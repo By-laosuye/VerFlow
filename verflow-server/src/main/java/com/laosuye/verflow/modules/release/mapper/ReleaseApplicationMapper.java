@@ -16,6 +16,7 @@ public interface ReleaseApplicationMapper extends BaseMapper<ReleaseApplication>
 
     /**
      * 查询指定日期前缀下已使用的最大版本序号,用于生成当天递增版本号。
+     * 已删除记录的版本号同样计入,避免序号回退导致版本号被重复分配。
      *
      * @param prefix 版本号日期前缀,格式为 yyyyMMdd
      * @return 当天已使用最大序号,当天暂无记录时返回 null

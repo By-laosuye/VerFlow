@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS release_application (
     update_user_id BIGINT NOT NULL DEFAULT 0 COMMENT '更新人用户主键:0-系统用户',
     delete_flag TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除标记:0-未删除,1-已删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_release_application_version_delete (version_no, delete_flag) COMMENT '发布版本号唯一索引,防止同一天重复版本号',
+    UNIQUE KEY uk_release_application_version (version_no) COMMENT '发布版本号全局唯一索引,防止版本号被重复分配',
     KEY idx_release_application_scope_status (application_id, environment_id, status, delete_flag) COMMENT '应用、环境与状态筛选索引',
     KEY idx_release_application_create_time (create_time, delete_flag) COMMENT '列表按申请时间倒序查询索引',
     KEY idx_release_application_deployment_config (deployment_config_id, delete_flag) COMMENT '发布配置引用查询索引',
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS release_application_host (
     update_user_id BIGINT NOT NULL DEFAULT 0 COMMENT '更新人用户主键:0-系统用户',
     delete_flag TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除标记:0-未删除,1-已删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_release_application_host_delete (release_application_id, host_id, delete_flag) COMMENT '同一申请内主机唯一索引',
+    KEY idx_release_application_host_application_host_delete (release_application_id, host_id, delete_flag) COMMENT '发布申请主机与逻辑删除查询索引',
     KEY idx_release_application_host_application (release_application_id, sort_order, delete_flag) COMMENT '按申请读取发布顺序索引',
     KEY idx_release_application_host_host (host_id, delete_flag) COMMENT '主机引用查询索引',
     KEY idx_release_application_host_delete_flag (delete_flag) COMMENT '逻辑删除标记查询索引'

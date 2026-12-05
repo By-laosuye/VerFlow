@@ -78,7 +78,7 @@ CREATE TABLE `application_source_config` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键：0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记：0-未删除，1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_application_source_application_delete` (`application_id`,`delete_flag`) COMMENT '同一应用仅允许一份未删除代码来源配置',
+  KEY `idx_application_source_application_delete` (`application_id`,`delete_flag`) COMMENT '应用代码来源与逻辑删除查询索引',
   KEY `idx_application_source_credential_delete` (`git_credential_id`,`delete_flag`) COMMENT 'Git 凭证引用查询索引',
   KEY `idx_application_source_delete_flag` (`delete_flag`) COMMENT '逻辑删除标记查询索引'
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='应用 Git 代码来源配置表';
@@ -196,7 +196,7 @@ CREATE TABLE `build_task` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键：0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记：0-未删除，1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_build_task_no_delete` (`task_no`,`delete_flag`) COMMENT '任务号与逻辑删除唯一索引',
+  UNIQUE KEY `uk_build_task_no` (`task_no`) COMMENT '打包任务号全局唯一索引',
   KEY `idx_build_task_app_status_create` (`application_id`,`status`,`create_time`,`delete_flag`) COMMENT '应用任务状态列表索引',
   KEY `idx_build_task_config_create` (`build_config_id`,`create_time`,`delete_flag`) COMMENT '构建配置历史查询索引',
   KEY `idx_build_task_delete_flag` (`delete_flag`) COMMENT '逻辑删除标记查询索引'
@@ -225,7 +225,7 @@ CREATE TABLE `database_config` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键：0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记：0-未删除，1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_database_config_name_delete` (`config_name`,`delete_flag`)
+  KEY `idx_database_config_name_delete` (`config_name`,`delete_flag`) COMMENT '数据库配置名与逻辑删除查询索引'
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='数据库配置表';
 
 
@@ -494,8 +494,8 @@ CREATE TABLE `release_application` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键:0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记:0-未删除,1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_release_application_version_delete` (`version_no`,`delete_flag`) COMMENT '发布版本号唯一索引,防止同一天重复版本号',
-  UNIQUE KEY `uk_release_application_execution_delete` (`execution_no`,`delete_flag`) COMMENT '发布执行编号唯一索引',
+  UNIQUE KEY `uk_release_application_version` (`version_no`) COMMENT '发布版本号全局唯一索引,防止版本号被重复分配',
+  UNIQUE KEY `uk_release_application_execution` (`execution_no`) COMMENT '发布执行编号全局唯一索引',
   KEY `idx_release_application_scope_status` (`application_id`,`environment_id`,`status`,`delete_flag`) COMMENT '应用、环境与状态筛选索引',
   KEY `idx_release_application_create_time` (`create_time`,`delete_flag`) COMMENT '列表按申请时间倒序查询索引',
   KEY `idx_release_application_deployment_config` (`deployment_config_id`,`delete_flag`) COMMENT '发布配置引用查询索引',
@@ -529,7 +529,7 @@ CREATE TABLE `release_application_host` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键:0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记:0-未删除,1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_release_application_host_delete` (`release_application_id`,`host_id`,`delete_flag`) COMMENT '同一申请内主机唯一索引',
+  KEY `idx_release_application_host_application_host_delete` (`release_application_id`,`host_id`,`delete_flag`) COMMENT '发布申请主机与逻辑删除查询索引',
   KEY `idx_release_application_host_application` (`release_application_id`,`sort_order`,`delete_flag`) COMMENT '按申请读取发布顺序索引',
   KEY `idx_release_application_host_host` (`host_id`,`delete_flag`) COMMENT '主机引用查询索引',
   KEY `idx_release_application_host_delete_flag` (`delete_flag`) COMMENT '逻辑删除标记查询索引',
@@ -610,6 +610,6 @@ CREATE TABLE `system_config` (
   `update_user_id` bigint NOT NULL DEFAULT '0' COMMENT '更新人用户主键：0-系统用户',
   `delete_flag` tinyint NOT NULL DEFAULT '0' COMMENT '逻辑删除标记：0-未删除，1-已删除',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_system_config_key_delete` (`config_key`,`delete_flag`),
+  KEY `idx_system_config_key_delete` (`config_key`,`delete_flag`) COMMENT '系统配置键与逻辑删除查询索引',
   KEY `idx_system_config_delete_flag` (`delete_flag`)
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='全局系统配置表';
