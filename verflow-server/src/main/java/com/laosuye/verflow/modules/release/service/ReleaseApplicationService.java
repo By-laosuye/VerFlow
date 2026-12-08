@@ -32,6 +32,7 @@ import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseArtifactOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigSnapshot;
+import com.laosuye.verflow.modules.release.dto.ReleaseCurrentVersionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigVariableSnapshot;
 import com.laosuye.verflow.modules.release.dto.ReleaseHistoryPackageResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseHostConnectionSnapshot;
@@ -194,6 +195,31 @@ public class ReleaseApplicationService {
         List<ReleaseHostSnapshotResponse> hosts = loadHostSnapshots(List.of(id)).getOrDefault(id, List.of());
         String operatorName = sysUserService.resolveName(application.getCreateUserId());
         return toResponse(application, hosts, operatorName);
+    }
+
+    /**
+     * 查询指定应用与环境最近一次成功发布的版本，供发布确认弹窗展示当前线上版本。
+     * 只读单表查询，口径与首页看板一致；无成功记录时返回空响应，由页面展示占位文案。
+     *
+     * @param applicationId 应用主键
+     * @param environmentId 环境主键
+     * @return 最近成功发布的版本号、任务类型与时间；无记录时 versionNo 为空
+     */
+    public ReleaseCurrentVersionResponse getCurrentOnlineVersion(Long applicationId, Long environmentId) {
+        if (applicationId == null || environmentId == null) {
+            return ReleaseCurrentVersionResponse.empty();
+        }
+        ReleaseApplication latest = releaseApplicationMapper.selectOne(Wrappers.<ReleaseApplication>lambdaQuery()
+                .eq(ReleaseApplication::getApplicationId, applicationId)
+                .eq(ReleaseApplication::getEnvironmentId, environmentId)
+                .eq(ReleaseApplication::getStatus, ReleaseStatus.SUCCESS.getValue())
+                .orderByDesc(ReleaseApplication::getCreateTime)
+                .orderByDesc(ReleaseApplication::getId)
+                .last("LIMIT 1"));
+        if (latest == null) {
+            return ReleaseCurrentVersionResponse.empty();
+        }
+        return new ReleaseCurrentVersionResponse(latest.getVersionNo(), latest.getTaskType(), latest.getCreateTime());
     }
 
     /**

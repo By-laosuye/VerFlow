@@ -27,6 +27,13 @@ export interface ReleaseHostSnapshot {
 /** 发布任务类型:常规发布或回滚发布。 */
 export type ReleaseTaskType = 'DEPLOY' | 'ROLLBACK'
 
+/** 当前线上版本：指定应用与环境最近一次成功发布的版本，无成功记录时字段为空。 */
+export interface ReleaseCurrentVersion {
+  versionNo: string | null
+  taskType: ReleaseTaskType | null
+  releaseTime: string | null
+}
+
 /** 发布申请列表与保存结果。 */
 export interface ReleaseApplication {
   id: number
@@ -592,5 +599,14 @@ export async function fetchReleaseNoteDraft(payload: ReleaseNoteDraftPayload): P
     payload,
     { ...SILENT_LOADING_CONFIG, timeout: NOTE_DRAFT_TIMEOUT_MILLIS },
   )
+  return response.data.data
+}
+
+/** 查询指定应用与环境最近一次成功发布的版本，供发布确认弹窗展示当前线上版本。 */
+export async function fetchCurrentOnlineVersion(applicationId: number, environmentId: number): Promise<ReleaseCurrentVersion> {
+  const response = await http.get<ApiResponse<ReleaseCurrentVersion>>('/release-applications/options/current-version', {
+    params: { applicationId, environmentId },
+    ...SILENT_LOADING_CONFIG,
+  })
   return response.data.data
 }

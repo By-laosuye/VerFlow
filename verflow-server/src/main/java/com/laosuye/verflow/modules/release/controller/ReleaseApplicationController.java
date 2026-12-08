@@ -9,6 +9,7 @@ import com.laosuye.verflow.modules.release.dto.ReleaseExecutionResponse;
 import com.laosuye.verflow.modules.build.dto.BuildTaskLogResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseCurrentVersionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseArtifactOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse;
@@ -218,6 +219,16 @@ public class ReleaseApplicationController {
     public ApiResponse<Void> cancel(@PathVariable Long id) {
         releaseExecutionService.cancel(id);
         return ApiResponse.success(null);
+    }
+
+    /**
+     * 查询指定应用与环境最近一次成功发布的版本，供发布确认弹窗展示当前线上版本。
+     * 只读接口，查询不到记录时返回空对象，由页面展示占位文案，不影响发布流程。
+     */
+    @GetMapping("/options/current-version")
+    public ApiResponse<ReleaseCurrentVersionResponse> currentVersion(@RequestParam Long applicationId,
+            @RequestParam Long environmentId) {
+        return ApiResponse.success(releaseApplicationService.getCurrentOnlineVersion(applicationId, environmentId));
     }
 
     /** 查询新建申请可选的发布配置级联数据。 */

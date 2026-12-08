@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { Box, Check, Close, Document, InfoFilled, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import { fetchDbScripts } from '@/api/database'
-import type { ReleaseApplication } from '@/api/release'
+import { fetchCurrentOnlineVersion } from '@/api/release'
+import type { ReleaseApplication, ReleaseCurrentVersion } from '@/api/release'
 import { formatDateTime, formatFileSize, shortVersion } from '@/utils/format'
 
 /**
@@ -32,6 +33,22 @@ const emit = defineEmits<{
 /** ZIP 类型应用不支持数据库脚本，不展示该卡片，避免无效的「跳过脚本」提示。 */
 const showDatabaseCard = computed(() => props.record?.applicationType !== 'ZIP')
 
+/** 当前线上版本：按应用与环境查询最近一次成功发布，查询失败时保持空值。 */
+const currentOnlineVersion = ref<ReleaseCurrentVersion | null>(null)
+/** 当前线上版本查询中，避免弹窗打开瞬间闪现占位文案。 */
+const checkingVersion = ref(false)
+/** 本次实际部署的目标版本：回滚任务取回滚目标版本，常规任务取申请版本号。 */
+const targetVersion = computed(() => {
+  const record = props.record
+  if (!record) return '-'
+  return record.taskType === 'ROLLBACK' && record.rollbackFromVersion
+    ? record.rollbackFromVersion
+    : record.versionNo
+})
+/** 目标版本与当前线上版本相同，提示为同版本重发。 */
+const isSameVersion = computed(() => !!currentOnlineVersion.value?.versionNo
+  && currentOnlineVersion.value.versionNo === targetVersion.value)
+
 /** 本次关联库下未同步脚本数量，未关联库时固定为 0。 */
 const unsyncedScriptCount = ref(0)
 /** 未同步脚本的日期列表，最多展示前 5 条。 */
@@ -42,6 +59,14 @@ const checkingScripts = ref(false)
 // 弹窗打开时按本次发布配置的关联库查询未同步脚本，保证展示的是本次会执行的脚本。
 watch(() => props.modelValue, (open) => {
   if (!open || !props.record) return
+  // 版本查询与数据库脚本无关，ZIP 应用也要查，必须放在数据库分支的提前返回之前
+  currentOnlineVersion.value = null
+  checkingVersion.value = true
+  fetchCurrentOnlineVersion(props.record.applicationId, props.record.environmentId)
+    .then((version) => { currentOnlineVersion.value = version })
+    .catch(() => { /* 版本查询失败只显示占位，不影响发布 */ })
+    .finally(() => { checkingVersion.value = false })
+
   unsyncedScriptCount.value = 0
   unsyncedScriptDates.value = []
   if (!showDatabaseCard.value) return
@@ -137,6 +162,23 @@ function confirm(): void {
             <div class="rc-kv"><span>环境</span><strong>{{ record.environmentName }}</strong></div>
             <div class="rc-kv"><span>发布配置</span><strong>{{ record.deploymentConfigName || '-' }}</strong></div>
             <div class="rc-kv"><span>版本号</span><strong class="rc-mono">{{ record.versionNo }}</strong></div>
+            <div class="rc-kv rc-kv-wide">
+              <span>版本变更</span>
+              <strong class="rc-version-flow">
+                <template v-if="checkingVersion">检查中…</template>
+                <template v-else>
+                  <el-tag
+                    size="small"
+                    :type="currentOnlineVersion?.versionNo ? 'success' : 'info'"
+                    effect="light"
+                    class="rc-version-tag"
+                  >{{ currentOnlineVersion?.versionNo || '暂无成功发布' }}</el-tag>
+                  <span class="rc-arrow">→</span>
+                  <el-tag size="small" type="primary" effect="light" class="rc-version-tag">{{ targetVersion }}</el-tag>
+                  <el-tag v-if="isSameVersion" size="small" type="warning" effect="plain">同版本重发</el-tag>
+                </template>
+              </strong>
+            </div>
             <div class="rc-kv"><span>操作人</span><strong>{{ record.operatorName || '-' }}</strong></div>
             <div class="rc-kv"><span>创建时间</span><strong>{{ formatDateTime(record.createTime) }}</strong></div>
           </div>
@@ -236,6 +278,9 @@ function confirm(): void {
 .rc-kv > span { font-size: 11px; color: #94a3b8; }
 .rc-kv > strong { font-size: 13px; font-weight: 500; color: #172033; overflow-wrap: anywhere; }
 .rc-kv-wide { grid-column: span 3; }
+.rc-version-flow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rc-version-tag { font-family: Consolas, Monaco, monospace; font-size: 12px; }
+.rc-arrow { color: #94a3b8; }
 .rc-mono { font-family: Consolas, Monaco, monospace; font-size: 12px !important; }
 .rc-package-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .rc-package-name { font-size: 14px; font-weight: 600; color: #172033; overflow-wrap: anywhere; }
