@@ -5,6 +5,7 @@ import com.laosuye.verflow.common.api.ApiResponse;
 import com.laosuye.verflow.common.api.PageResponse;
 import com.laosuye.verflow.common.enums.OperationType;
 import com.laosuye.verflow.modules.release.dto.BranchInspectResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseAiDiagnosisResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseExecutionResponse;
 import com.laosuye.verflow.modules.build.dto.BuildTaskLogResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
@@ -19,6 +20,7 @@ import com.laosuye.verflow.modules.release.dto.ReleaseLogContentResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseNoteDraftRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseNoteDraftResponse;
 import com.laosuye.verflow.modules.release.dto.ReleasePackageUploadResponse;
+import com.laosuye.verflow.modules.release.service.ReleaseAiDiagnosisService;
 import com.laosuye.verflow.modules.release.service.ReleaseApplicationService;
 import com.laosuye.verflow.modules.release.service.ReleaseExecutionService;
 import com.laosuye.verflow.modules.release.service.ReleaseExecutionStreamService;
@@ -76,6 +78,9 @@ public class ReleaseApplicationController {
     /** 发布说明草稿编排服务。 */
     @Autowired
     private ReleaseNoteDraftService releaseNoteDraftService;
+    /** 发布失败智能诊断服务。 */
+    @Autowired
+    private ReleaseAiDiagnosisService releaseAiDiagnosisService;
 
     /**
      * 根据上次成功发布到当前分支的提交范围生成发布说明草稿。
@@ -219,6 +224,12 @@ public class ReleaseApplicationController {
     public ApiResponse<Void> cancel(@PathVariable Long id) {
         releaseExecutionService.cancel(id);
         return ApiResponse.success(null);
+    }
+
+    /** 对失败或超时的发布执行生成智能诊断，只读接口，不写库、不改发布状态。 */
+    @PostMapping("/{id}/ai-diagnosis")
+    public ApiResponse<ReleaseAiDiagnosisResponse> aiDiagnosis(@PathVariable Long id) {
+        return ApiResponse.success(releaseAiDiagnosisService.diagnose(id));
     }
 
     /**

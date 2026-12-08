@@ -36,6 +36,10 @@ public final class OperationLogSanitizer {
     private static final Pattern JDBC_PATTERN =
             Pattern.compile("(?i)jdbc:[a-z0-9]+://[^\\s,;}]+");
 
+    /** 匹配 URL 中内嵌的账号密码，例如 https://user:token@host/path。 */
+    private static final Pattern URL_USERINFO_PATTERN =
+            Pattern.compile("(?i)(https?://)[^\\s/@]+:[^\\s/@]+@");
+
     private static final int SQL_PREVIEW_LENGTH = 200;
     private static final int DETAIL_MAX_LENGTH = 4000;
 
@@ -76,6 +80,24 @@ public final class OperationLogSanitizer {
         text = CREDENTIAL_PATTERN.matcher(text).replaceAll("$1=" + MASK);
         text = JDBC_PATTERN.matcher(text).replaceAll("jdbc:" + MASK);
         return truncate(text, 500);
+    }
+
+    /**
+     * 长文本脱敏，保留换行结构，供送入大模型的日志片段使用。
+     * 复用凭据、连接串与 URL 账号黑名单，避免把敏感信息带出平台；
+     * 超长时保留尾部，因为失败线索通常出现在日志末尾。
+     *
+     * @param text 原始文本
+     * @param maxLength 最大保留字符数
+     * @return 脱敏后的文本，空值返回空串
+     */
+    public static String sanitizePromptText(String text, int maxLength) {
+        if (text == null || text.isBlank()) return "";
+        String cleaned = LogTextSanitizer.sanitize(text);
+        cleaned = CREDENTIAL_PATTERN.matcher(cleaned).replaceAll("$1=" + MASK);
+        cleaned = JDBC_PATTERN.matcher(cleaned).replaceAll("jdbc:" + MASK);
+        cleaned = URL_USERINFO_PATTERN.matcher(cleaned).replaceAll("$1" + MASK + "@");
+        return cleaned.length() <= maxLength ? cleaned : cleaned.substring(cleaned.length() - maxLength);
     }
 
     /** 按上限截断字符串；超限追加「…（已截断）」。 */

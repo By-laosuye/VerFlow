@@ -610,3 +610,23 @@ export async function fetchCurrentOnlineVersion(applicationId: number, environme
   })
   return response.data.data
 }
+
+/** 发布失败智能诊断结果。 */
+export interface ReleaseAiDiagnosis {
+  summary: string
+  actions: string[]
+  source: string
+}
+
+/** 智能诊断专用超时，与发布说明草稿一致，避免模型推理较慢时前端先行中断。 */
+const AI_DIAGNOSIS_TIMEOUT_MILLIS = 120_000
+
+/** 对失败或超时的发布执行生成智能诊断，耗时较长，用按钮自身 loading 跳过全局遮罩。 */
+export async function fetchReleaseAiDiagnosis(id: number): Promise<ReleaseAiDiagnosis> {
+  const response = await http.post<ApiResponse<ReleaseAiDiagnosis>>(
+    `/release-applications/${id}/ai-diagnosis`,
+    undefined,
+    { ...SILENT_LOADING_CONFIG, timeout: AI_DIAGNOSIS_TIMEOUT_MILLIS },
+  )
+  return response.data.data
+}

@@ -9,7 +9,9 @@ import {
   Document,
   Download,
   Loading,
+  MagicStick,
   Refresh,
+  WarningFilled,
 } from '@element-plus/icons-vue'
 import DbScriptLogDrawer from '@/views/database/DbScriptLogDrawer.vue'
 import { fetchDbScriptExecutionsByRelease } from '@/api/database'
@@ -19,17 +21,20 @@ import {
   downloadReleaseExecutionLog,
   downloadReleasePackage,
   executeReleaseApplication,
+  fetchReleaseAiDiagnosis,
   fetchReleaseExecution,
   fetchReleaseExecutionLogs,
   rollbackReleaseApplication,
   streamReleaseExecution,
 } from '@/api/release'
 import type {
+  ReleaseAiDiagnosis,
   ReleaseApplication,
   ReleaseExecution,
   ReleaseExecutionLog,
   ReleaseExecutionStep,
 } from '@/api/release'
+import { Sparkles } from '@lucide/vue'
 import { getRequestErrorMessage } from '@/api/http'
 import { formatDateTime, shortVersion } from '@/utils/format'
 
@@ -82,6 +87,12 @@ let dbScriptLoadedCount = -1
 const dbLogVisible = ref(false)
 const dbLogExecution = ref<DbScriptExecution | null>(null)
 const connectionIssue = ref(false)
+/** 智能诊断进行中，按钮自身 loading，不锁全局页面。 */
+const diagnosing = ref(false)
+/** 诊断结果，页面内缓存：点过一次后重复点击直接复用，不再调用模型。 */
+const diagnosis = ref<ReleaseAiDiagnosis | null>(null)
+/** 诊断失败提示，失败时原失败原因与日志仍可正常查看。 */
+const diagnosisError = ref('')
 const logFinished = ref(false)
 const logOffset = ref(0)
 /** 实时通道是否处于连接状态。 */
@@ -99,6 +110,9 @@ let logFlushScheduled = false
 
 /** 申请是否已进入终态。 */
 const terminal = computed(() => ['成功', '失败', '已取消', '超时'].includes(execution.value?.status ?? ''))
+
+/** 仅失败或超时的发布提供智能诊断入口，成功与执行中不打扰。 */
+const canDiagnose = computed(() => ['失败', '超时'].includes(execution.value?.status ?? ''))
 
 /** 执行进度百分比:按已完成步骤估算,执行中步骤计半格,避免主机完成前进度条长期为空。 */
 const progressPercentage = computed(() => {
@@ -360,6 +374,11 @@ async function refresh(): Promise<boolean> {
   try {
     execution.value = await fetchReleaseExecution(releaseApplicationId, true)
     connectionIssue.value = false
+    // 状态不再是失败/超时时清空诊断缓存，避免成功任务残留旧诊断
+    if (!canDiagnose.value) {
+      diagnosis.value = null
+      diagnosisError.value = ''
+    }
     await loadDbScriptExecutions()
     await loadLogs()
     return true
@@ -594,6 +613,25 @@ async function rollback(): Promise<void> {
   }
 }
 
+/**
+ * 生成智能诊断。结果在页面内缓存：已有结果时直接复用，避免重复调用模型浪费资源；
+ * 传 force=true 时清除旧结果重新诊断，供用户主动刷新。
+ */
+async function diagnose(force = false): Promise<void> {
+  if (diagnosing.value) return
+  if (diagnosis.value && !force) return
+  diagnosing.value = true
+  diagnosisError.value = ''
+  diagnosis.value = null
+  try {
+    diagnosis.value = await fetchReleaseAiDiagnosis(releaseApplicationId)
+  } catch (error) {
+    diagnosisError.value = getRequestErrorMessage(error, '智能诊断失败，请稍后重试')
+  } finally {
+    diagnosing.value = false
+  }
+}
+
 /** 返回发布申请列表;导航被拦截或守卫异常时给出明确提示,避免表现为点击无反应。 */
 function goBack(): void {
   void router.push({ name: 'release-application-management' }).catch(() => {
@@ -760,7 +798,43 @@ function backupNamedByExecutionNo(path: string): boolean {
           <div><dt>结束时间</dt><dd>{{ formatDateTime(execution.endTime) }}</dd></div>
           <div><dt>耗时</dt><dd>{{ formatDuration(execution.durationSeconds) }}</dd></div>
         </dl>
-        <p v-if="execution.failureReason" class="failure-reason">失败原因：{{ execution.failureReason }}</p>
+        <div v-if="execution.failureReason || canDiagnose" class="failure-block">
+          <div class="failure-reason">
+            <el-icon class="failure-icon"><WarningFilled /></el-icon>
+            <span class="failure-text"><strong class="failure-label">失败原因：</strong>{{ execution.failureReason }}</span>
+            <el-button
+              v-if="canDiagnose"
+              class="diagnose-button"
+              link
+              :loading="diagnosing"
+              @click="diagnose(!!diagnosis)"
+            >
+              <Sparkles class="diagnose-spark" :size="15" :stroke-width="2.2" />
+              <span>{{ diagnosis ? '重新诊断' : 'AI 诊断' }}</span>
+            </el-button>
+          </div>
+          <div v-if="diagnosing || diagnosis || diagnosisError" class="diagnosis-result">
+            <div v-if="diagnosing" class="diagnosis-loading">
+              <el-icon class="is-loading"><Loading /></el-icon>
+              <span>正在分析失败原因…</span>
+            </div>
+            <template v-else-if="diagnosis">
+              <div class="diagnosis-title">
+                <el-icon><MagicStick /></el-icon>
+                <span>诊断结果</span>
+              </div>
+              <p class="diagnosis-summary">{{ diagnosis.summary }}</p>
+              <ol v-if="diagnosis.actions.length" class="diagnosis-actions">
+                <li v-for="(action, index) in diagnosis.actions" :key="index">{{ action }}</li>
+              </ol>
+              <p class="diagnosis-note">AI 生成，仅供参考，请以日志和现场为准</p>
+            </template>
+            <div v-else-if="diagnosisError" class="diagnosis-error">
+              <el-icon><WarningFilled /></el-icon>
+              <span>{{ diagnosisError }}</span>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="execution-panel">
@@ -996,7 +1070,20 @@ function backupNamedByExecutionNo(path: string): boolean {
 .backup-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1f2937; font-weight: 600; }
 .backup-empty { color: #a8b0bd; }
 .tooltip-note { margin-top: 4px; color: #cbd5e1; font-size: 12px; }
-.failure-reason { margin: 16px 0 0; padding: 10px 12px; border-radius: 6px; background: #fef2f2; color: #b91c1c; font-size: 13px; }
+.failure-block { margin-top: 16px; }
+.failure-reason { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 12px; border-left: 3px solid #ef4444; border-radius: 4px; background: #f8fafc; color: #334155; font-size: 13px; line-height: 1.5; }
+.failure-text { flex: 1; }
+.failure-label { color: #dc2626; font-weight: 600; }
+.failure-icon { flex-shrink: 0; font-size: 14px; color: #ef4444; }
+.diagnose-button { flex-shrink: 0; margin-left: 8px; padding: 4px 6px; height: auto; gap: 8px; font-size: 13px; font-weight: 500; color: #3b82f6; }
+.diagnose-spark { color: #3b82f6; margin-right: 2px; }
+.diagnosis-loading { display: inline-flex; align-items: center; gap: 6px; color: #2563eb; font-size: 13px; }
+.diagnosis-result { margin-top: 12px; padding: 14px 16px; border: 1px solid #dbeafe; border-radius: 8px; background: #f8fbff; }
+.diagnosis-title { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; color: #2563eb; font-size: 13px; font-weight: 600; }
+.diagnosis-summary { margin: 0 0 10px; color: #1e293b; font-size: 13px; line-height: 1.6; }
+.diagnosis-actions { margin: 0; padding-left: 20px; color: #475569; font-size: 13px; line-height: 1.8; }
+.diagnosis-note { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #e2e8f0; color: #94a3b8; font-size: 12px; }
+.diagnosis-error { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 9px 12px; border: 1px solid #fecaca; border-radius: 6px; background: #fef2f2; color: #b91c1c; font-size: 12px; }
 .step-summary { margin-right: 2px; color: #8a94a6; font-size: 12px; }
 /* 进度带舞台：极浅底色 + 细描边，右侧留出弯道空间 */
 .steps-snake {
