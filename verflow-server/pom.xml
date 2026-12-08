@@ -87,10 +87,16 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!--
+          人大金仓 KingbaseES 专用驱动：驱动类 com.kingbase8.Driver，URL 前缀 jdbc:kingbase8。
+          不使用金仓提供的 postgresql 兼容版驱动，否则会与上面的 PostgreSQL 驱动类名冲突。
+          该 jar 不在 Maven 中央仓库，需预先 install 到本地仓库（当前为 8.6.0）；
+          更换版本时同步修改此处，打包发布前确认 jar 已进入产物。
+        -->
         <dependency>
-            <groupId>org.mariadb.jdbc</groupId>
-            <artifactId>mariadb-java-client</artifactId>
-            <version>3.3.3</version>
+            <groupId>cn.com.kingbase</groupId>
+            <artifactId>kingbase8</artifactId>
+            <version>8.6.0</version>
             <scope>runtime</scope>
         </dependency>
         <dependency>

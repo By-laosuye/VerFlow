@@ -59,7 +59,7 @@ VerFlow 采用 Spring Boot 单体架构，内置线程池执行异步任务，�
 
 ### 数据库脚本执行
 
-- **数据库配置**：维护目标库连接信息，支持 MySQL、MariaDB、PostgreSQL 三种类型；连接串由后端按类型模板拼接，不开放用户填完整 JDBC URL。
+- **数据库配置**：维护目标库连接信息，支持 MySQL、PostgreSQL、人大金仓 KingbaseES 三种类型；连接串由后端按类型模板拼接，不开放用户填完整 JDBC URL。
 - **数据库脚本**：脚本录入、状态管理（未同步 / 已同步）、批量标记与重置、手动与一键执行、SQL 文件下载。
 - **发布联动**：JAR/WAR 类型发布时可先执行未同步脚本再部署主机；ZIP 类型固定跳过数据库步骤。
 - 目标库类型的可扩展设计见 [多数据库类型支持方案](doc/多数据库类型支持方案V1.md)。
@@ -73,7 +73,7 @@ VerFlow 采用 Spring Boot 单体架构，内置线程池执行异步任务，�
 | 后端框架 | Java、Spring Boot | Java 21、Spring Boot 3.4.1 |
 | 安全 | Spring Security、JJWT | JJWT 0.12.6，JWT + Redis 会话 |
 | 持久层 | MyBatis-Plus、MySQL Connector/J | MyBatis-Plus 3.5.11 |
-| 目标库驱动 | MySQL / MariaDB / PostgreSQL | mariadb-java-client 3.3.3、postgresql 42.7.3 |
+| 目标库驱动 | MySQL / PostgreSQL / 人大金仓 | mysql-connector-j、postgresql 42.7.3、kingbase8 8.6.0（需预先安装至本地仓库） |
 | 异步与切面 | Spring `ThreadPoolTaskExecutor`、Spring AOP | 内置线程池 + 操作日志切面 |
 | SSH / SFTP | Apache Mina SSHD | sshd-core / sshd-sftp 2.13.2，含 Ed25519 私钥解析支持 |
 | 前端框架 | Vue 3、TypeScript、Vite | Vue 3.5、TS 5.6、Vite 6.0 |
@@ -278,7 +278,7 @@ npm run preview   # 本地预览构建产物
 
 ### 数据库脚本执行
 
-1. 在「数据库配置」新增目标库（MySQL / MariaDB / PostgreSQL），测试连接。
+1. 在「数据库配置」新增目标库（MySQL / PostgreSQL / 人大金仓 KingbaseES），测试连接。
 2. 在「数据库脚本」录入 SQL，状态为「未同步」。
 3. 可单独执行、一键执行全部未同步脚本，或人工标记同步状态。
 4. JAR/WAR 类型的发布申请关联数据库配置后，发布时会先执行未同步脚本再部署主机；ZIP 类型不涉及数据库变更。
@@ -303,7 +303,7 @@ npm run preview   # 本地预览构建产物
 
 ## 已知限制与演进方向
 
-- VerFlow 自身固定运行在 MySQL 上，当前仅作为**被管理目标库**支持 MySQL、MariaDB、PostgreSQL；更多类型（如人大金仓）的可扩展设计见 [多数据库类型支持方案](doc/多数据库类型支持方案V1.md)。
+- VerFlow 自身固定运行在 MySQL 上，当前仅作为**被管理目标库**支持 MySQL、PostgreSQL、人大金仓 KingbaseES 三种；更多类型的可扩展设计见 [多数据库类型支持方案](doc/多数据库类型支持方案V1.md)。
 - 当前未引入细粒度数据权限、审批流、通知与监控体系；角色权限为粗粒度预留。
 - 单实例部署为主；如需横向扩容，需将执行器从单体中拆出。
 - 操作日志一期记录请求摘要，不含变更前后字段级 diff、CSV 导出与自动清理策略。

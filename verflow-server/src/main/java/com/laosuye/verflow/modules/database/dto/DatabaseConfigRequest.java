@@ -12,7 +12,7 @@ import jakarta.validation.constraints.Size;
  * 修改时 password 留空表示保持原密码不变。
  *
  * @param configName 配置名称
- * @param databaseType 数据库类型：MYSQL、MARIADB、POSTGRESQL
+ * @param databaseType 数据库类型：MYSQL、POSTGRESQL、KINGBASE
  * @param host 数据库 IP 或主机名
  * @param port 数据库端口，为空时用类型默认端口
  * @param databaseName 数据库名

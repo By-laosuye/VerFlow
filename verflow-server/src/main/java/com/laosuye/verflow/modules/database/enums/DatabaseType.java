@@ -14,13 +14,12 @@ public enum DatabaseType {
     MYSQL("MySQL", "com.mysql.cj.jdbc.Driver", 3306,
             "jdbc:mysql://%s:%d/%s?useUnicode=true&characterEncoding=utf8"
                     + "&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"),
-    /** MariaDB。 */
-    MARIADB("MariaDB", "org.mariadb.jdbc.Driver", 3306,
-            "jdbc:mariadb://%s:%d/%s?useUnicode=true&characterEncoding=utf8"
-                    + "&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"),
     /** PostgreSQL。 */
     POSTGRESQL("PostgreSQL", "org.postgresql.Driver", 5432,
-            "jdbc:postgresql://%s:%d/%s");
+            "jdbc:postgresql://%s:%d/%s"),
+    /** 人大金仓 KingbaseES，使用专用驱动，避免与 PostgreSQL 驱动的类名冲突。 */
+    KINGBASE("人大金仓 KingbaseES", "com.kingbase8.Driver", 54321,
+            "jdbc:kingbase8://%s:%d/%s?loginTimeout=10");
 
     private final String label;
     private final String driverClass;
