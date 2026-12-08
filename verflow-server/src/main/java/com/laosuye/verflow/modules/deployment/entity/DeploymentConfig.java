@@ -27,8 +27,12 @@ public class DeploymentConfig extends BaseModel {
     /** 目标主机组主键。 */
     @TableField("host_group_id")
     private Long hostGroupId;
-    /** 关联数据库配置主键，仅 JAR/WAR 可选；ZIP 发布不关联数据库。 */
-    @TableField("database_config_id")
+    /**
+     * 关联数据库配置主键，仅 JAR/WAR 可选；ZIP 发布不关联数据库。
+     * 更新策略设为 ALWAYS：页面清空关联后提交 null，必须落库为 NULL，
+     * 否则 MyBatis-Plus 默认 NOT_NULL 策略会跳过该字段，导致旧关联残留。
+     */
+    @TableField(value = "database_config_id", updateStrategy = FieldStrategy.ALWAYS)
     private Long databaseConfigId;
     /** 发布方式：SERIAL 或 PARALLEL。 */
     @TableField("deployment_mode")
@@ -39,8 +43,11 @@ public class DeploymentConfig extends BaseModel {
     /** 配置状态：1-启用，0-停用。 */
     @TableField("status")
     private Integer status;
-    /** 配置备注。 */
-    @TableField("remark")
+    /**
+     * 配置备注。
+     * 更新策略设为 ALWAYS：页面清空备注后提交 null，必须落库为 NULL，避免旧备注残留。
+     */
+    @TableField(value = "remark", updateStrategy = FieldStrategy.ALWAYS)
     private String remark;
     /** 启动脚本维护方式：0-手工维护，1-平台生成并在每次发布时覆盖。 */
     @TableField("script_mode")
