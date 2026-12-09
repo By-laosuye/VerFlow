@@ -13,6 +13,7 @@ import {
   type SysUserCreatePayload,
   type SysUserUpdatePayload,
 } from '@/api/user'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 用户管理页：维护登录账号。所有账号功能对等，账号用于区分操作人。 */
 
@@ -29,6 +30,7 @@ const formRef = ref<FormInstance>()
 const passwordFormRef = ref<FormInstance>()
 const pageNo = ref(1)
 const pageSize = ref(20)
+useListQuerySync({ pageNo, pageSize }, { pageNo: 1, pageSize: 20 })
 const total = ref(0)
 
 const DEFAULT_PASSWORD = '123456'

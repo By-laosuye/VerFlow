@@ -1,5 +1,7 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type LocationQuery, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import AdminLayout from '@/layouts/AdminLayout.vue'
 import ApplicationManagementView from '@/views/application/ApplicationManagementView.vue'
 import ApplicationDeliveryConfigView from '@/views/application/ApplicationDeliveryConfigView.vue'
@@ -23,6 +25,8 @@ import LoginView from '@/views/login/LoginView.vue'
 
 /**
  * 初始路由。当前仅控制登录态，角色权限在后续多用户模块单独实现。
+ * 每条业务路由通过 meta.breadcrumb 显式声明分组、父级与动态标签规则，
+ * 使面包屑层级不依赖路由嵌套，直接访问与刷新也能稳定生成。
  *
  * @author laosuye
  */
@@ -49,6 +53,7 @@ const routes: RouteRecordRaw[] = [
         component: DashboardView,
         meta: {
           title: '首页看板',
+          breadcrumb: { title: '首页看板' },
         },
       },
       {
@@ -57,6 +62,7 @@ const routes: RouteRecordRaw[] = [
         component: HostManagementView,
         meta: {
           title: '主机管理',
+          breadcrumb: { title: '主机管理', group: '基础配置' },
         },
       },
       {
@@ -65,6 +71,7 @@ const routes: RouteRecordRaw[] = [
         component: EnvironmentManagementView,
         meta: {
           title: '环境配置',
+          breadcrumb: { title: '环境配置', group: '基础配置' },
         },
       },
       {
@@ -73,6 +80,7 @@ const routes: RouteRecordRaw[] = [
         component: ApplicationManagementView,
         meta: {
           title: '应用管理',
+          breadcrumb: { title: '应用管理', group: '基础配置' },
         },
       },
       {
@@ -81,6 +89,7 @@ const routes: RouteRecordRaw[] = [
         component: GitCredentialManagementView,
         meta: {
           title: '凭证管理',
+          breadcrumb: { title: '凭证管理', group: '基础配置' },
         },
       },
       {
@@ -89,6 +98,7 @@ const routes: RouteRecordRaw[] = [
         component: DatabaseConfigView,
         meta: {
           title: '数据库配置',
+          breadcrumb: { title: '数据库配置', group: '数据库管理' },
         },
       },
       {
@@ -97,6 +107,7 @@ const routes: RouteRecordRaw[] = [
         component: DbScriptView,
         meta: {
           title: '数据库脚本',
+          breadcrumb: { title: '数据库脚本', group: '数据库管理' },
         },
       },
       {
@@ -105,6 +116,7 @@ const routes: RouteRecordRaw[] = [
         component: BuildRuntimeConfigView,
         meta: {
           title: '全局配置',
+          breadcrumb: { title: '全局配置', group: '平台设置' },
         },
       },
       {
@@ -113,6 +125,7 @@ const routes: RouteRecordRaw[] = [
         component: UserManagementView,
         meta: {
           title: '用户管理',
+          breadcrumb: { title: '用户管理', group: '平台设置' },
         },
       },
       {
@@ -121,6 +134,7 @@ const routes: RouteRecordRaw[] = [
         component: OperationLogView,
         meta: {
           title: '操作日志',
+          breadcrumb: { title: '操作日志', group: '平台设置' },
         },
       },
       {
@@ -129,6 +143,13 @@ const routes: RouteRecordRaw[] = [
         component: ApplicationDeliveryConfigView,
         meta: {
           title: '代码与构建',
+          breadcrumb: {
+            title: '代码与构建',
+            group: '基础配置',
+            parent: 'application-management',
+            dynamic: 'applicationName',
+            fallbackTitle: '应用详情',
+          },
         },
       },
       {
@@ -137,6 +158,7 @@ const routes: RouteRecordRaw[] = [
         component: BuildConfigEntryView,
         meta: {
           title: '构建配置',
+          breadcrumb: { title: '构建配置', group: '交付管理' },
         },
       },
       {
@@ -145,25 +167,51 @@ const routes: RouteRecordRaw[] = [
         component: ReleaseApplicationView,
         meta: {
           title: '发布申请',
+          breadcrumb: { title: '发布申请', group: '交付管理' },
         },
       },
       {
         path: 'release-applications/new',
         name: 'release-application-create',
         component: ReleaseApplicationFormView,
-        meta: { title: '新建发布申请' },
+        meta: {
+          title: '新建发布申请',
+          breadcrumb: {
+            title: '新建发布申请',
+            group: '交付管理',
+            parent: 'release-application-management',
+          },
+        },
       },
       {
         path: 'release-applications/:id/edit',
         name: 'release-application-edit',
         component: ReleaseApplicationFormView,
-        meta: { title: '编辑发布申请' },
+        meta: {
+          title: '编辑发布申请',
+          breadcrumb: {
+            title: '编辑发布申请',
+            group: '交付管理',
+            parent: 'release-application-management',
+            dynamic: 'releaseNo',
+            fallbackTitle: '发布申请详情',
+          },
+        },
       },
       {
         path: 'release-applications/:id/execution',
         name: 'release-application-execution',
         component: ReleaseExecutionView,
-        meta: { title: '发布执行进度' },
+        meta: {
+          title: '发布执行进度',
+          breadcrumb: {
+            title: '发布执行进度',
+            group: '交付管理',
+            parent: 'release-application-management',
+            dynamic: 'releaseNo',
+            fallbackTitle: '发布执行',
+          },
+        },
       },
       {
         path: 'deployment-configs',
@@ -171,31 +219,64 @@ const routes: RouteRecordRaw[] = [
         component: DeploymentConfigView,
         meta: {
           title: '发布配置',
+          breadcrumb: { title: '发布配置', group: '交付管理' },
         },
       },
       {
         path: 'deployment-configs/new',
         name: 'deployment-config-create',
         component: DeploymentConfigFormView,
-        meta: { title: '新增发布配置' },
+        meta: {
+          title: '新增发布配置',
+          breadcrumb: {
+            title: '新增发布配置',
+            group: '交付管理',
+            parent: 'deployment-config-management',
+          },
+        },
       },
       {
         path: 'deployment-configs/:id/edit',
         name: 'deployment-config-edit',
         component: DeploymentConfigFormView,
-        meta: { title: '编辑发布配置' },
+        meta: {
+          title: '编辑发布配置',
+          breadcrumb: {
+            title: '编辑发布配置',
+            group: '交付管理',
+            parent: 'deployment-config-management',
+            dynamic: 'configName',
+            fallbackTitle: '发布配置详情',
+          },
+        },
       },
       {
         path: 'build-configs/new',
         name: 'build-config-create',
         component: BuildConfigFormView,
-        meta: { title: '构建配置' },
+        meta: {
+          title: '新增构建配置',
+          breadcrumb: {
+            title: '新增构建配置',
+            group: '交付管理',
+            parent: 'build-config-entry',
+          },
+        },
       },
       {
         path: 'build-configs/:id/edit',
         name: 'build-config-edit',
         component: BuildConfigFormView,
-        meta: { title: '构建配置' },
+        meta: {
+          title: '编辑构建配置',
+          breadcrumb: {
+            title: '编辑构建配置',
+            group: '交付管理',
+            parent: 'build-config-entry',
+            dynamic: 'configName',
+            fallbackTitle: '构建配置详情',
+          },
+        },
       },
     ],
   },
@@ -218,6 +299,32 @@ router.beforeEach(async (to) => {
     await authStore.checkLoginStatus()
   }
   return authStore.authenticated ? true : { name: 'login' }
+})
+
+/** 将路由 query 归一化为纯字符串字典，避免数组值写入来源快照。 */
+function normalizeQuery(query: LocationQuery): Record<string, string> {
+  const result: Record<string, string> = {}
+  Object.entries(query).forEach(([key, value]) => {
+    if (typeof value === 'string') {
+      result[key] = value
+    }
+  })
+  return result
+}
+
+/** 记录从列表页进入详情页的来源地址，供面包屑返回时恢复筛选条件。 */
+router.afterEach((to, from) => {
+  if (!to.meta.breadcrumb?.dynamic || !from.meta.breadcrumb || from.meta.breadcrumb.dynamic) {
+    return
+  }
+  const labelKey = getBreadcrumbLabelKey(to)
+  if (!labelKey) {
+    return
+  }
+  useBreadcrumbStore().setSource(labelKey, {
+    name: String(from.name),
+    query: normalizeQuery(from.query),
+  })
 })
 
 export default router

@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { EditPen, FolderChecked, InfoFilled } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, type Ref } from 'vue'
 import { checkBuildWorkspace, fetchBuildRuntimeConfig, saveBuildRuntimeConfig, type BuildRuntimeConfigPayload } from '@/api/globalConfig'
 import JavaHomeInput from '@/components/JavaHomeInput.vue'
 import AiConfigPanel from './AiConfigPanel.vue'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 全局配置页面，维护平台级运行参数与智能配置，所有应用、构建任务共用此处配置。 */
 
 /** 当前配置分组：构建设置与智能配置共用一个卡片，顶部横向切换。 */
 const activeTab = ref<'build' | 'ai'>('build')
+useListQuerySync({ tab: activeTab as Ref<string> }, { tab: 'build' })
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)

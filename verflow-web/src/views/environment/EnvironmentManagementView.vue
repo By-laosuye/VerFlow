@@ -10,6 +10,7 @@ import {
   type Environment,
   type EnvironmentPayload,
 } from '@/api/environment'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 环境配置页面，仅维护供后续模块复用的环境基础信息。 */
 
@@ -22,6 +23,7 @@ const formRef = ref<FormInstance>()
 const keyword = ref('')
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync({ keyword, pageNo, pageSize }, { keyword: '', pageNo: 1, pageSize: 10 })
 const total = ref(0)
 
 const form = reactive<EnvironmentPayload>({

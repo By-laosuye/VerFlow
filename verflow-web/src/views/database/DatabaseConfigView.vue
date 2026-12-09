@@ -15,6 +15,7 @@ import {
   type DatabaseConfigPayload,
   type DatabaseTypeOption,
 } from '@/api/database'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 数据库配置页面，维护目标数据库连接信息并执行连通性测试。 */
 
@@ -30,6 +31,7 @@ const formRef = ref<FormInstance>()
 const keyword = ref('')
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync({ keyword, pageNo, pageSize }, { keyword: '', pageNo: 1, pageSize: 10 })
 const total = ref(0)
 
 const DEFAULT_TYPE = 'MYSQL'
@@ -120,6 +122,14 @@ function openDialog(config?: DatabaseConfig): void {
   dialogVisible.value = true
 }
 
+/**
+ * 构造提交载荷：密码去除首尾空格后再发送。
+ * 粘贴密码时容易混入不可见首尾空格，数据库会按原样校验导致认证失败。
+ */
+function buildPayload(): DatabaseConfigPayload {
+  return { ...form, password: form.password.trim() }
+}
+
 /** 保存数据库配置，JDBC 串与驱动由后端自动拼接匹配。 */
 async function submitForm(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
@@ -127,10 +137,10 @@ async function submitForm(): Promise<void> {
   submitting.value = true
   try {
     if (editingConfig.value) {
-      await updateDatabaseConfig(editingConfig.value.id, form)
+      await updateDatabaseConfig(editingConfig.value.id, buildPayload())
       ElMessage.success('数据库配置已更新')
     } else {
-      await createDatabaseConfig(form)
+      await createDatabaseConfig(buildPayload())
       ElMessage.success('数据库配置已创建')
     }
     dialogVisible.value = false
@@ -148,7 +158,7 @@ async function testDraftConnection(): Promise<void> {
   if (!valid) return
   testingDraft.value = true
   try {
-    const message = await testDatabaseConfigDraft(form)
+    const message = await testDatabaseConfigDraft(buildPayload())
     ElMessage.success(message)
   } catch (error) {
     ElMessage.error(getRequestErrorMessage(error, '数据库连接失败'))

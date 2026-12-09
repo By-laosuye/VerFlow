@@ -9,6 +9,7 @@ import {
   type OperationLog,
   type OperationLogDetail,
 } from '@/api/operationLog'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 操作日志页：只读查询谁在什么时候做了什么动作，用于追责。不提供编辑与删除入口。 */
 
@@ -29,6 +30,7 @@ const moduleFilter = ref('')
 const operationTypeFilter = ref('')
 const statusFilter = ref('')
 const keyword = ref('')
+useListQuerySync({ keyword, pageNo, pageSize }, { keyword: '', pageNo: 1, pageSize: 20 })
 
 const moduleOptions = ['发布管理', '数据库管理', '用户管理', '配置管理', '资源管理', '任务管理', '安全认证', '系统配置']
 const operationTypeOptions = [

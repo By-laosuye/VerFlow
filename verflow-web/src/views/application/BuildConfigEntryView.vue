@@ -7,6 +7,7 @@ import { fetchApplications, type Application } from '@/api/application'
 import { getRequestErrorMessage } from '@/api/http'
 import { cancelBuildTask, createBuildConfigWithSource, createBuildTask, createGitCredential, downloadBuildArtifact, fetchApplicationSourceConfig, fetchBuildConfigs, fetchBuildTaskLogs, fetchBuildTasks, fetchEnabledGitCredentials, fetchRemoteBranches, removeBuildConfig, removeBuildTask, updateBuildConfigWithSource, type ApplicationSourceConfigPayload, type BuildConfig, type BuildConfigPayload, type BuildConfigStepPayload, type BuildOperationType, type BuildTask, type BuildTaskStatus, type BuildTool, type GitCredential, type GitCredentialPayload } from '@/api/delivery'
 import { fetchEnvironments, type Environment } from '@/api/environment'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 构建配置工作台，按应用查看多环境构建配置与后续接入的打包记录。 */
 const applications = ref<Application[]>([])
@@ -22,6 +23,10 @@ const selectedApplicationId = ref<number>()
 const recordApplicationId = ref<number>()
 const recordEnvironmentId = ref<number>()
 const keyword = ref('')
+useListQuerySync(
+  { keyword, pageNo: buildTaskPageNo, pageSize: buildTaskPageSize, applicationId: selectedApplicationId },
+  { keyword: '', pageNo: 1, pageSize: 10, applicationId: undefined },
+)
 const loadingApplications = ref(false)
 const loadingConfigs = ref(false)
 const router = useRouter()

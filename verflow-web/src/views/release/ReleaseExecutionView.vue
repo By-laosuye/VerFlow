@@ -36,6 +36,8 @@ import type {
 } from '@/api/release'
 import { Sparkles } from '@lucide/vue'
 import { getRequestErrorMessage } from '@/api/http'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import { formatDateTime, shortVersion } from '@/utils/format'
 
 /**
@@ -48,6 +50,8 @@ import { formatDateTime, shortVersion } from '@/utils/format'
 const route = useRoute()
 const router = useRouter()
 const releaseApplicationId = Number(route.params.id)
+const breadcrumbStore = useBreadcrumbStore()
+const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 
 /** 退化为轮询时的刷新间隔毫秒。 */
 const POLL_INTERVAL = 1500
@@ -373,6 +377,9 @@ async function refresh(): Promise<boolean> {
   loading.value = true
   try {
     execution.value = await fetchReleaseExecution(releaseApplicationId, true)
+    if (execution.value?.versionNo) {
+      breadcrumbStore.setLabel(breadcrumbKey, execution.value.versionNo)
+    }
     connectionIssue.value = false
     // 状态不再是失败/超时时清空诊断缓存，避免成功任务残留旧诊断
     if (!canDiagnose.value) {
@@ -384,7 +391,10 @@ async function refresh(): Promise<boolean> {
     return true
   } catch (error) {
     connectionIssue.value = true
-    if (!execution.value) ElMessage.error(getRequestErrorMessage(error, '加载发布执行进度失败'))
+    if (!execution.value) {
+      breadcrumbStore.clearLabel(breadcrumbKey)
+      ElMessage.error(getRequestErrorMessage(error, '加载发布执行进度失败'))
+    }
     return false
   } finally {
     loading.value = false
@@ -632,9 +642,14 @@ async function diagnose(force = false): Promise<void> {
   }
 }
 
-/** 返回发布申请列表;导航被拦截或守卫异常时给出明确提示,避免表现为点击无反应。 */
+/** 返回发布申请列表;优先回到进入时的来源列表,导航异常时给出明确提示。 */
 function goBack(): void {
-  void router.push({ name: 'release-application-management' }).catch(() => {
+  const parent = route.meta.breadcrumb?.parent
+  if (!parent) {
+    return
+  }
+  const source = breadcrumbStore.getSource(breadcrumbKey, parent)
+  void router.push(source ? { name: source.name, query: source.query } : { name: parent }).catch(() => {
     ElMessage.error('返回发布申请失败，请刷新页面后重试')
   })
 }

@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
+import TagView from '@/components/TagView.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { useTagViewStore } from '@/stores/tagView'
 
 /**
  * 已登录后台通用框架，统一提供导航栏、顶栏和业务内容承载区域。
@@ -11,12 +16,24 @@ import { useAuthStore } from '@/stores/auth'
  * @author laosuye
  */
 const router = useRouter()
+const route = useRoute()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const breadcrumbStore = useBreadcrumbStore()
+const tagStore = useTagViewStore()
 
-/** 销毁服务端登录态后返回登录页。 */
+// 路由变化时登记标签页，首页在组件内部固定置顶。
+watch(
+  () => route.fullPath,
+  () => tagStore.addTag(route),
+  { immediate: true },
+)
+
+/** 销毁服务端登录态后返回登录页，先清理当前用户的导航痕迹。 */
 async function logout(): Promise<void> {
   try {
+    breadcrumbStore.clearAll()
+    tagStore.clearAll()
     await authStore.logout()
     await router.replace({ name: 'login' })
   } catch {
@@ -114,10 +131,7 @@ async function logout(): Promise<void> {
             @click="appStore.toggleSidebar"
           />
         </el-tooltip>
-        <el-breadcrumb separator="/" class="admin-breadcrumb">
-          <el-breadcrumb-item>VerFlow</el-breadcrumb-item>
-          <el-breadcrumb-item>{{ $route.meta.title }}</el-breadcrumb-item>
-        </el-breadcrumb>
+        <AppBreadcrumb class="admin-breadcrumb" />
         <div class="header-spacer" />
         <el-dropdown trigger="click">
           <button class="user-trigger" type="button">
@@ -133,9 +147,14 @@ async function logout(): Promise<void> {
       </el-header>
 
       <el-main class="admin-content">
-        <!-- 以完整路径作为 key:同一页面切换到不同记录(例如从一条发布跳到另一条发布)时强制重建,
-             避免复用组件实例后仍沿用上一条记录的编号与实时连接 -->
-        <router-view :key="$route.fullPath" />
+        <TagView />
+        <!-- keep-alive 保留页面状态；key 用「路由名 + 记录 ID」区分不同记录，
+             query 变化不重建组件，避免筛选输入时失焦。 -->
+        <router-view v-slot="{ Component }">
+          <keep-alive>
+            <component :is="Component" :key="`${$route.name}:${$route.params.id ?? ''}`" />
+          </keep-alive>
+        </router-view>
       </el-main>
     </el-container>
   </el-container>

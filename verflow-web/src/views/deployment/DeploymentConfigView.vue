@@ -5,6 +5,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchDeploymentConfigs, removeDeploymentConfig, updateDeploymentConfigStatus, type DeploymentConfig } from '@/api/deployment'
 import { fetchEnvironments, type Environment } from '@/api/environment'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 发布配置工作台；新增和编辑使用独立页面，避免在弹窗中维护复杂规则。 */
 const router = useRouter()
@@ -16,6 +17,10 @@ const selectedEnvironmentId = ref<number>()
 const loading = ref(false)
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync(
+  { pageNo, pageSize, environmentId: selectedEnvironmentId },
+  { pageNo: 1, pageSize: 10, environmentId: undefined },
+)
 const total = ref(0)
 const currentTitle = computed(() => selectedEnvironmentId.value
   ? `${environments.value.find(item => item.id === selectedEnvironmentId.value)?.environmentName ?? ''}的发布配置`

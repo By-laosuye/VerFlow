@@ -6,6 +6,9 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { ArrowLeft, Loading, QuestionFilled, WarningFilled } from '@element-plus/icons-vue'
 import { getRequestErrorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { useBreadcrumbBack } from '@/composables/useBreadcrumbBack'
+import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import { formatDateTime } from '@/utils/format'
 import {
   createReleaseApplication,
@@ -38,6 +41,9 @@ import ReleasePackageSelector from './ReleasePackageSelector.vue'
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const breadcrumbStore = useBreadcrumbStore()
+const { goBack: backToParent } = useBreadcrumbBack()
+const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 
 /** 当前是否为编辑模式:编辑页与新建页共用组件,通过路由名称区分。 */
 const isEdit = computed(() => route.name === 'release-application-edit')
@@ -226,6 +232,7 @@ async function loadEditRecord(id: number): Promise<void> {
     return
   }
   originalRecord.value = detail
+  breadcrumbStore.setLabel(breadcrumbKey, detail.versionNo)
   // 必须在改动 selectedConfigId 之前灌入发布包快照：子组件监听配置变化触发回显，
   // 若快照晚于配置到达，回显逻辑会拿到空值导致原发布包显示为空。
   packageSelection.value = toPackageSelection(detail)
@@ -644,9 +651,9 @@ async function createApplication(): Promise<ReleaseApplication | null> {
   }
 }
 
-/** 返回发布申请列表,未保存的表单内容直接放弃。 */
+/** 返回发布申请列表,未保存的表单内容直接放弃;优先回到进入时的来源列表。 */
 function goBack(): void {
-  void router.push({ name: 'release-application-management' })
+  backToParent()
 }
 
 /** 生成空的发布包选择状态。 */

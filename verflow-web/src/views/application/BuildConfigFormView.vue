@@ -4,6 +4,9 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchApplications, type Application } from '@/api/application'
+import { useBreadcrumbBack } from '@/composables/useBreadcrumbBack'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import { createBuildConfig, createGitCredential, fetchBuildConfig, fetchEnabledGitCredentials, fetchRemoteBranches, testApplicationSourceConnectionDraft, updateBuildConfig, type BuildConfigPayload, type BuildConfigStepPayload, type BuildOperationType, type BuildTool, type GitCredential, type GitCredentialPayload } from '@/api/delivery'
 import { fetchEnvironments, type Environment } from '@/api/environment'
 import JavaHomeInput from '@/components/JavaHomeInput.vue'
@@ -12,6 +15,9 @@ import JavaHomeInput from '@/components/JavaHomeInput.vue'
 const route = useRoute()
 const router = useRouter()
 const editingId = computed(() => Number(route.params.id) || null)
+const breadcrumbStore = useBreadcrumbStore()
+const { goBack } = useBreadcrumbBack()
+const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 const applications = ref<Application[]>([])
 const environments = ref<Environment[]>([])
 const credentials = ref<GitCredential[]>([])
@@ -187,6 +193,7 @@ async function initialize(): Promise<void> {
     await loadBaseData()
     if (editingId.value) {
       const config = await fetchBuildConfig(editingId.value)
+      breadcrumbStore.setLabel(breadcrumbKey, config.configName)
       Object.assign(form, { ...config, steps: [] })
       autoArtifactName.value = config.artifactNameRule
       buildDirectory.value = config.steps[0]?.workingDirectory ?? ''
@@ -201,7 +208,7 @@ async function initialize(): Promise<void> {
         form.artifactPackagingMode = selectedApplication.value?.applicationType === 'ZIP' ? 'DIRECTORY_TO_ZIP' : 'FILE'
       }
     }
-  } catch { ElMessage.error('构建配置初始化失败') } finally { loading.value = false }
+  } catch { breadcrumbStore.clearLabel(breadcrumbKey); ElMessage.error('构建配置初始化失败') } finally { loading.value = false }
 }
 
 onMounted(initialize)
@@ -209,7 +216,7 @@ onMounted(initialize)
 
 <template>
   <main v-loading="loading" class="build-form-page">
-    <header class="form-page-header"><el-button :icon="ArrowLeft" text @click="router.push({ name: 'build-config-entry' })">返回构建配置</el-button></header>
+    <header class="form-page-header"><el-button :icon="ArrowLeft" text @click="goBack">返回构建配置</el-button></header>
     <section class="form-section"><h2>代码来源</h2><el-form ref="formRef" :model="form" :rules="rules" label-width="104px" class="form-content">
       <el-form-item label="关联应用" prop="applicationId"><el-select v-model="form.applicationId" filterable placeholder="请选择应用" class="form-select" @change="changeApplication"><el-option v-for="application in applications" :key="application.id" :label="`${application.applicationName}（${application.applicationCode}）`" :value="application.id" /></el-select></el-form-item>
       <el-form-item label="Git 仓库" required><el-input v-model="form.repositoryUrl" maxlength="512" placeholder="输入 Git 仓库地址" @input="resetBranches" /></el-form-item>
@@ -229,7 +236,7 @@ onMounted(initialize)
       <el-form-item label="整体超时"><el-input-number v-model="form.timeoutSeconds" :min="60" :max="7200" controls-position="right" /><span class="unit">秒</span></el-form-item>
       <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
     </el-form></section>
-    <footer class="form-actions"><el-button @click="router.push({ name: 'build-config-entry' })">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存配置</el-button></footer>
+    <footer class="form-actions"><el-button @click="goBack">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存配置</el-button></footer>
     <el-dialog v-model="credentialDialogVisible" title="新增 Git 凭证" width="600px" destroy-on-close><el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-width="96px" autocomplete="off"><el-form-item label="凭证名称" prop="credentialName"><el-input v-model="credentialForm.credentialName" /></el-form-item><el-form-item label="认证类型"><el-radio-group v-model="credentialForm.credentialType"><el-radio-button value="USERNAME_PASSWORD">用户名密码</el-radio-button><el-radio-button value="SSH_PRIVATE_KEY">SSH 私钥</el-radio-button></el-radio-group></el-form-item><el-form-item label="用户名" prop="loginName"><el-input v-model="credentialForm.loginName" autocomplete="off" /></el-form-item><el-form-item :label="credentialForm.credentialType === 'USERNAME_PASSWORD' ? '密码' : '私钥'"><el-input v-if="credentialForm.credentialType === 'USERNAME_PASSWORD'" v-model="credentialForm.secret" type="password" show-password name="verflow-git-credential-password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" /><el-input v-else v-model="credentialForm.secret" type="textarea" :rows="4" name="verflow-git-credential-private-key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" /></el-form-item></el-form><template #footer><el-button @click="credentialDialogVisible = false">取消</el-button><el-button type="primary" :loading="credentialSaving" @click="saveCredential">保存</el-button></template></el-dialog>
   </main>
 </template>

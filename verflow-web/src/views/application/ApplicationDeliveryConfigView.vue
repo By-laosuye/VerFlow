@@ -4,6 +4,9 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchApplications, type Application } from '@/api/application'
+import { useBreadcrumbBack } from '@/composables/useBreadcrumbBack'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import {
   createGitCredential,
   fetchApplicationSourceConfig,
@@ -29,6 +32,9 @@ import JavaHomeInput from '@/components/JavaHomeInput.vue'
 const route = useRoute()
 const router = useRouter()
 const applicationId = Number(route.params.id)
+const breadcrumbStore = useBreadcrumbStore()
+const { goBack } = useBreadcrumbBack()
+const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 const application = ref<Application>()
 const credentials = ref<GitCredential[]>([])
 const buildConfig = ref<BuildConfig>()
@@ -86,10 +92,12 @@ async function loadData(): Promise<void> {
     ])
     application.value = applicationPage.records.find((item) => item.id === applicationId)
     if (!application.value) {
+      breadcrumbStore.clearLabel(breadcrumbKey)
       ElMessage.error('应用不存在或已删除')
       await router.replace({ name: 'application-management' })
       return
     }
+    breadcrumbStore.setLabel(breadcrumbKey, application.value.applicationName)
     credentials.value = credentialList
     buildConfig.value = configPage.records[0]
     sourceForm.repositoryUrl = sourceConfig?.repositoryUrl ?? ''
@@ -328,7 +336,7 @@ onMounted(loadData)
   <main v-loading="loading" class="delivery-page">
     <header class="delivery-page__header">
       <div class="delivery-page__header-nav">
-        <el-button :icon="ArrowLeft" text class="back-button" @click="router.push({ name: 'application-management' })">返回</el-button>
+        <el-button :icon="ArrowLeft" text class="back-button" @click="goBack">返回</el-button>
         <span class="nav-separator">/</span>
         <span>应用管理</span>
       </div>

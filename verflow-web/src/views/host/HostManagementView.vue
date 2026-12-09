@@ -18,6 +18,7 @@ import {
   type HostGroupPayload,
   type HostPayload,
 } from '@/api/host'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /**
  * 主机管理页面：左侧维护主机分组，右侧维护当前分组下的主机。
@@ -31,6 +32,7 @@ const hosts = ref<Host[]>([])
 const total = ref(0)
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync({ pageNo, pageSize }, { pageNo: 1, pageSize: 10 })
 const loadingGroups = ref(false)
 const loadingHosts = ref(false)
 const groupDialogVisible = ref(false)

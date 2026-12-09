@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, toRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Document, Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -18,6 +18,7 @@ import type { ReleaseApplication } from '@/api/release'
 import { formatDateTime, formatFileSize, shortVersion } from '@/utils/format'
 import ReleaseConfirmDialog from './ReleaseConfirmDialog.vue'
 import ReleaseLogDrawer from './ReleaseLogDrawer.vue'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /**
  * 发布申请列表页,提供筛选、分页、新建入口、编辑、一键执行、日志回看与删除。
@@ -64,6 +65,16 @@ const filters = reactive<{ applicationId: number | null; environmentId: number |
   environmentId: null,
   status: null,
 })
+useListQuerySync(
+  {
+    pageNo,
+    pageSize,
+    status: toRef(filters, 'status'),
+    applicationId: toRef(filters, 'applicationId'),
+    environmentId: toRef(filters, 'environmentId'),
+  },
+  { pageNo: 1, pageSize: 10, status: null, applicationId: null, environmentId: null },
+)
 
 onMounted(async () => {
   // 看板版本矩阵跳转时带 applicationId/environmentId,进入列表直接按该部署组合筛选。

@@ -16,6 +16,9 @@ import {
   type DeploymentVariableType,
 } from "@/api/deployment";
 import { fetchEnvironments, type Environment } from "@/api/environment";
+import { useBreadcrumbBack } from "@/composables/useBreadcrumbBack";
+import { useBreadcrumbStore } from "@/stores/breadcrumb";
+import { getBreadcrumbLabelKey } from "@/utils/breadcrumb";
 import {
   fetchHostGroups,
   fetchHosts,
@@ -28,6 +31,9 @@ import DeploymentScriptDialog from "./DeploymentScriptDialog.vue";
 const route = useRoute();
 const router = useRouter();
 const editingId = computed(() => Number(route.params.id) || undefined);
+const breadcrumbStore = useBreadcrumbStore();
+const { goBack } = useBreadcrumbBack();
+const breadcrumbKey = getBreadcrumbLabelKey(route) ?? "";
 const applications = ref<Application[]>([]);
 const environments = ref<Environment[]>([]);
 const hostGroups = ref<HostGroup[]>([]);
@@ -340,6 +346,7 @@ async function initialize(): Promise<void> {
     await loadOptions();
     if (editingId.value) {
       const config = await fetchDeploymentConfig(editingId.value);
+      breadcrumbStore.setLabel(breadcrumbKey, config.configName);
       Object.assign(form, {
         ...config,
         variables: config.applicationType === "ZIP"
@@ -372,6 +379,7 @@ async function initialize(): Promise<void> {
       resetScriptConfig();
     }
   } catch {
+    breadcrumbStore.clearLabel(breadcrumbKey);
     ElMessage.error("发布配置初始化失败");
   } finally {
     loading.value = false;
@@ -408,7 +416,7 @@ onMounted(initialize);
       <el-button
         :icon="ArrowLeft"
         text
-        @click="router.push({ name: 'deployment-config-management' })"
+        @click="goBack"
         >返回发布配置</el-button
       >
     </header>
@@ -751,7 +759,7 @@ onMounted(initialize);
     </section>
     <footer class="form-actions">
       <el-button :loading="previewing" @click="preview">校验预览</el-button
-      ><el-button @click="router.push({ name: 'deployment-config-management' })"
+      ><el-button @click="goBack"
         >取消</el-button
       ><el-button type="primary" :loading="saving" @click="save"
         >保存</el-button

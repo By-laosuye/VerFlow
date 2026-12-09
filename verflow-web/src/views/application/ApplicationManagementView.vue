@@ -11,6 +11,7 @@ import {
   type Application,
   type ApplicationPayload,
 } from '@/api/application'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 应用管理页面，仅维护供后续打包与发布模块复用的基础信息。 */
 
@@ -23,6 +24,7 @@ const formRef = ref<FormInstance>()
 const keyword = ref('')
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync({ keyword, pageNo, pageSize }, { keyword: '', pageNo: 1, pageSize: 10 })
 const total = ref(0)
 const router = useRouter()
 const autoArtifactName = ref('')

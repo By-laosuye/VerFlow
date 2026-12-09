@@ -24,6 +24,7 @@ import {
   type DbScriptPayload,
 } from '@/api/database'
 import DbScriptLogDrawer from './DbScriptLogDrawer.vue'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 数据库脚本页面，按业务日期维护 SQL 清单，支持下载、手动执行与一键执行。 */
 
@@ -48,6 +49,7 @@ const filterConfigId = ref<number | null>(null)
 const filterStatus = ref('')
 const pageNo = ref(1)
 const pageSize = ref(10)
+useListQuerySync({ keyword, pageNo, pageSize }, { keyword: '', pageNo: 1, pageSize: 10 })
 const total = ref(0)
 
 const form = reactive<DbScriptPayload>({
