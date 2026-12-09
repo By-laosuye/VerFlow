@@ -8,7 +8,7 @@ import TagView from '@/components/TagView.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
-import { useTagViewStore } from '@/stores/tagView'
+import { getTagKey, useTagViewStore } from '@/stores/tagView'
 
 /**
  * 已登录后台通用框架，统一提供导航栏、顶栏和业务内容承载区域。
@@ -28,6 +28,17 @@ watch(
   () => tagStore.addTag(route),
   { immediate: true },
 )
+
+/**
+ * 计算页面组件的 key：路由名 + 记录 ID + 该标签的刷新版本号。
+ * 用普通函数而非 computed，确保刷新版本号新增属性时也能实时取到最新 key，
+ * 避免 keep-alive 命中旧缓存导致内容区与当前路由不一致。
+ */
+function routedComponentKey(): string {
+  const baseKey = `${String(route.name)}:${String(route.params.id ?? '')}`
+  const version = tagStore.refreshVersions[getTagKey(route)] ?? 0
+  return version > 0 ? `${baseKey}__v${version}` : baseKey
+}
 
 /** 销毁服务端登录态后返回登录页，先清理当前用户的导航痕迹。 */
 async function logout(): Promise<void> {
@@ -149,10 +160,11 @@ async function logout(): Promise<void> {
       <el-main class="admin-content">
         <TagView />
         <!-- keep-alive 保留页面状态；key 用「路由名 + 记录 ID」区分不同记录，
-             query 变化不重建组件，避免筛选输入时失焦。 -->
+             query 变化不重建组件，避免筛选输入时失焦；刷新标签时追加版本号强制重建。 -->
         <router-view v-slot="{ Component }">
-          <keep-alive>
-            <component :is="Component" :key="`${$route.name}:${$route.params.id ?? ''}`" />
+          <!-- 限制缓存数量，避免反复刷新标签时旧实例在内存中不断累积。 -->
+          <keep-alive :max="20">
+            <component :is="Component" :key="routedComponentKey()" />
           </keep-alive>
         </router-view>
       </el-main>

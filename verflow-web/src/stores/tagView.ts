@@ -28,6 +28,8 @@ export function getTagKey(route: RouteLocationNormalizedLoaded): string {
 export const useTagViewStore = defineStore('tagView', {
   state: () => ({
     tags: [] as TagViewItem[],
+    /** 各标签的刷新版本号，递增后强制重建对应 keep-alive 组件；不持久化，登出清空。 */
+    refreshVersions: {} as Record<string, number>,
   }),
   actions: {
     /** 路由变化时添加标签；重复进入同一记录时更新地址以保留最新筛选条件。 */
@@ -62,20 +64,55 @@ export const useTagViewStore = defineStore('tagView', {
         return null
       }
       this.tags.splice(index, 1)
+      this.pruneRefreshVersions()
       return this.tags[index] ?? this.tags[index - 1] ?? null
     },
     /** 关闭除指定标签外的其他非固定标签。 */
     closeOthers(key: string): void {
       this.tags = this.tags.filter((item) => item.affix || item.key === key)
+      this.pruneRefreshVersions()
+    },
+    /** 关闭指定标签左侧的非固定标签，固定首页始终保留。 */
+    closeLeft(key: string): void {
+      const index = this.tags.findIndex((item) => item.key === key)
+      if (index < 0) {
+        return
+      }
+      this.tags = this.tags.filter((item, i) => item.affix || i >= index)
+      this.pruneRefreshVersions()
+    },
+    /** 关闭指定标签右侧的非固定标签，固定首页始终保留。 */
+    closeRight(key: string): void {
+      const index = this.tags.findIndex((item) => item.key === key)
+      if (index < 0) {
+        return
+      }
+      this.tags = this.tags.filter((item, i) => item.affix || i <= index)
+      this.pruneRefreshVersions()
     },
     /** 关闭全部非固定标签，返回固定首页。 */
     closeAll(): TagViewItem | null {
       this.tags = this.tags.filter((item) => item.affix)
+      this.pruneRefreshVersions()
       return this.tags[0] ?? null
     },
-    /** 登出时清空所有标签。 */
+    /** 刷新指定标签：递增版本号，触发对应页面组件重建以重新加载数据。 */
+    refreshTag(key: string): void {
+      this.refreshVersions[key] = (this.refreshVersions[key] ?? 0) + 1
+    },
+    /** 清理已关闭标签的刷新版本号，避免状态无界增长。 */
+    pruneRefreshVersions(): void {
+      const activeKeys = new Set(this.tags.map((item) => item.key))
+      Object.keys(this.refreshVersions).forEach((key) => {
+        if (!activeKeys.has(key)) {
+          Reflect.deleteProperty(this.refreshVersions, key)
+        }
+      })
+    },
+    /** 登出时清空所有标签及刷新版本号。 */
     clearAll(): void {
       this.tags = []
+      this.refreshVersions = {}
     },
   },
 })
