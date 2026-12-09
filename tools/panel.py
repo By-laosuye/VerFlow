@@ -706,6 +706,13 @@ class Panel(tk.Tk):
             font=(self.font_family, 9), anchor="w",
         ).pack(side="left", padx=(12, 0), pady=(4, 0))
 
+        # 收起/展开按钮放在标题栏，确保日志区折叠后仍可点击重新展开
+        self.toggle_button = RoundedButton(
+            header, "收起", lambda: self._toggle_logs(), height=34,
+            kind="ghost", font=(self.font_family, 9), bg=BG, pad=12,
+        )
+        self.toggle_button.pack(side="right", padx=(0, 8))
+
         self.all_button = RoundedButton(
             header, "一键启动", self._on_all, height=34,
             kind="primary", font=(self.font_family, 9), bg=BG, reserve="停止中…",
@@ -755,11 +762,6 @@ class Panel(tk.Tk):
 
         tools = tk.Frame(bar, bg=BG)
         tools.pack(side="right")
-        self.toggle_button = RoundedButton(
-            tools, "收起", lambda: self._toggle_logs(), height=24,
-            kind="ghost", font=(self.font_family, 8), bg=BG, pad=12,
-        )
-        self.toggle_button.pack(side="right")
         RoundedButton(
             tools, "目录", self._open_log_dir, height=24,
             kind="ghost", font=(self.font_family, 8), bg=BG, pad=12,
