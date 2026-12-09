@@ -38,13 +38,16 @@ public class MybatisPlusMetaObjectHandler implements MetaObjectHandler {
 
     /**
      * 更新实体前自动填充最后修改信息。
+     * 这里不能用 strictUpdateFill：它只在字段为空时填充，而 updateById 传入的实体通常是先查出来的，
+     * updateTime/updateUserId 已带旧值，严格填充会直接跳过，导致「先查后改」的更新永远停留在旧时间。
+     * 改为强制覆盖，保证每次更新都记录本次操作时间与操作人。
      *
      * @param metaObject MyBatis 元对象
      */
     @Override
     public void updateFill(MetaObject metaObject) {
         Long userId = currentUserProvider.getCurrentUserId();
-        strictUpdateFill(metaObject, "updateTime", LocalDateTime.class, LocalDateTime.now());
-        strictUpdateFill(metaObject, "updateUserId", Long.class, userId);
+        setFieldValByName("updateTime", LocalDateTime.now(), metaObject);
+        setFieldValByName("updateUserId", userId, metaObject);
     }
 }

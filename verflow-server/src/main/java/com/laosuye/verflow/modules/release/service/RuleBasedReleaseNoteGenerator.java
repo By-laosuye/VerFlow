@@ -39,14 +39,20 @@ public class RuleBasedReleaseNoteGenerator implements ReleaseNoteGenerator {
     @Override
     public ReleaseNoteDraft generate(ReleaseNoteContext context) {
         GitCommitRange range = context.commitRange();
+        // 没有新提交时三个字段全部留空：无论是「发布后确认」还是回滚步骤都只是固定话术，
+        // 预填进输入框反而要用户先清空再写，不如交给输入框的占位提示。
+        if (range == null || range.isEmpty()) {
+            return new ReleaseNoteDraft("", "", "", "RULE");
+        }
         return new ReleaseNoteDraft(buildContent(range), buildDescription(context, range), buildRollback(range),
                 "RULE");
     }
 
     /** 按提交类型聚合发布内容，输出固定编号列表。 */
     private String buildContent(GitCommitRange range) {
+        // 没有新提交时正文留空，只把提示放进 warning，避免把「请手工补充」当成发布内容存进申请。
         if (range == null || range.isEmpty()) {
-            return "本次发布未检测到新的提交，请手工补充发布内容";
+            return "";
         }
         Map<String, List<String>> sections = new LinkedHashMap<>();
         sections.put("新增功能", new ArrayList<>());
@@ -118,7 +124,8 @@ public class RuleBasedReleaseNoteGenerator implements ReleaseNoteGenerator {
             }
         }
         String content = builder.toString().trim();
-        return content.isBlank() ? "本次发布未检测到新的提交，请手工补充发布内容" : limit(content);
+        // 有提交但都提不出可读内容（全是合并提交或空说明）时同样留空，由编排层补充提示。
+        return content.isBlank() ? "" : limit(content);
     }
 
     /** 依据变更文件画像补充发布注意事项，避免让用户凭空回忆影响范围。 */
@@ -141,7 +148,8 @@ public class RuleBasedReleaseNoteGenerator implements ReleaseNoteGenerator {
         if (context.hostCount() > 1) {
             notes.add("本次发布覆盖 " + context.hostCount() + " 台主机，任一主机失败将整体标记为失败，请确认各主机网络与磁盘空间充足");
         }
-        if (range != null && range.warning() != null) {
+        // 提交范围为估算值时提醒人工核对；没有新提交时无内容可核对，这句提示只是噪音。
+        if (range != null && !range.isEmpty() && range.warning() != null) {
             notes.add("提交范围为估算值，请人工核对发布内容是否完整");
         }
         notes.add("发布后请确认服务启动日志与健康检查结果");

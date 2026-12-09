@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laosuye.verflow.common.api.PageResponse;
+import com.laosuye.verflow.common.support.CurrentUserProvider;
 import com.laosuye.verflow.modules.application.entity.Application;
 import com.laosuye.verflow.modules.application.service.ApplicationService;
 import com.laosuye.verflow.modules.build.entity.BuildArtifact;
@@ -30,6 +31,8 @@ import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseArtifactOptionResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseConfigDriftItem;
+import com.laosuye.verflow.modules.release.dto.ReleaseConfigDriftResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigSnapshot;
 import com.laosuye.verflow.modules.release.dto.ReleaseCurrentVersionResponse;
@@ -101,6 +104,10 @@ public class ReleaseApplicationService {
     /** 系统用户服务，用于把创建人主键解析为显示名称。 */
     @Autowired
     private SysUserService sysUserService;
+
+    /** 当前操作用户提供者，条件更新无法触发自动填充时用于补齐审计字段。 */
+    @Autowired
+    private CurrentUserProvider currentUserProvider;
 
     /** 发布申请数据访问对象。 */
     @Resource
@@ -195,6 +202,76 @@ public class ReleaseApplicationService {
         List<ReleaseHostSnapshotResponse> hosts = loadHostSnapshots(List.of(id)).getOrDefault(id, List.of());
         String operatorName = sysUserService.resolveName(application.getCreateUserId());
         return toResponse(application, hosts, operatorName);
+    }
+
+    /**
+     * 对比发布申请固化的配置快照与当前发布配置，供执行前确认弹窗提示配置漂移。
+     * 只做只读比对：不修改申请、不阻断发布，执行链路仍使用提交时的快照，
+     * 因为配置改动后临时切换规则会让本次发布行为不可预期。
+     *
+     * @param id 发布申请主键
+     * @return 差异项集合；快照缺失时按无差异处理
+     */
+    public ReleaseConfigDriftResponse configDrift(Long id) {
+        ReleaseApplication application = releaseApplicationMapper.selectById(id);
+        if (application == null) throw new IllegalArgumentException("发布申请不存在或已删除");
+        ReleaseConfigSnapshot snapshot = readConfigSnapshot(application.getDeploymentConfigSnapshotJson());
+        List<ReleaseConfigDriftItem> items = new ArrayList<>();
+        // 历史快照解析失败时没有可比对基准，交给页面按「无法比对」静默处理。
+        if (snapshot == null) return new ReleaseConfigDriftResponse(id, true, items);
+
+        DeploymentConfigResponse current;
+        try {
+            current = deploymentConfigService.get(application.getDeploymentConfigId());
+        } catch (IllegalArgumentException exception) {
+            // 配置被删除后无法给出对照值，只提示本次仍按快照执行。
+            items.add(new ReleaseConfigDriftItem("发布配置", snapshot.configName(), "已删除"));
+            return new ReleaseConfigDriftResponse(id, false, items);
+        }
+
+        if (Integer.valueOf(0).equals(current.status())) {
+            items.add(new ReleaseConfigDriftItem("配置状态", "启用", "已停用"));
+        }
+        if (!Objects.equals(snapshot.databaseConfigId(), current.databaseConfigId())) {
+            items.add(new ReleaseConfigDriftItem("关联数据库",
+                    databaseConfigLabel(snapshot.databaseConfigId(), snapshot.databaseConfigName()),
+                    databaseConfigLabel(current.databaseConfigId(), current.databaseConfigName())));
+        }
+        if (!Objects.equals(snapshot.hostGroupId(), current.hostGroupId())) {
+            items.add(new ReleaseConfigDriftItem("目标主机组", snapshot.hostGroupName(), current.hostGroupName()));
+        }
+        if (!Objects.equals(snapshot.deploymentMode(), current.deploymentMode())
+                || !Objects.equals(snapshot.maxParallelism(), current.maxParallelism())) {
+            items.add(new ReleaseConfigDriftItem("发布方式",
+                    deploymentModeLabel(snapshot.deploymentMode(), snapshot.maxParallelism()),
+                    deploymentModeLabel(current.deploymentMode(), current.maxParallelism())));
+        }
+        // 平台生成的启动脚本会随参数变化重写，而执行只认快照里的那份文本，必须显式提示。
+        String snapshotScript = normalizeScriptText(snapshot.startScriptContent());
+        String currentScript = normalizeScriptText(current.startScriptContent());
+        if (!snapshotScript.equals(currentScript)) {
+            items.add(new ReleaseConfigDriftItem("启动脚本", "提交时的版本", "配置中已改动"));
+        }
+        return new ReleaseConfigDriftResponse(id, true, items);
+    }
+
+    /** 关联数据库展示文案：未关联与名称缺失都给出可读结果。 */
+    private String databaseConfigLabel(Long databaseConfigId, String databaseConfigName) {
+        if (databaseConfigId == null) return "未关联";
+        if (databaseConfigName == null || databaseConfigName.isBlank()) return "配置 ID " + databaseConfigId;
+        return databaseConfigName;
+    }
+
+    /** 发布方式展示文案：串行固定并行数 1，并行展示实际并行台数。 */
+    private String deploymentModeLabel(String deploymentMode, Integer maxParallelism) {
+        if (!"PARALLEL".equals(deploymentMode)) return "串行";
+        return "并行 " + (maxParallelism == null ? "-" : maxParallelism) + " 台";
+    }
+
+    /** 脚本内容统一换行与空白后比较，避免换行符差异造成误报。 */
+    private String normalizeScriptText(String scriptContent) {
+        if (scriptContent == null) return "";
+        return scriptContent.replace("\r\n", "\n").replace('\r', '\n').trim();
     }
 
     /**
@@ -310,6 +387,9 @@ public class ReleaseApplicationService {
                     .set(ReleaseApplication::getPackageName, application.getPackageName())
                     .set(ReleaseApplication::getPackagePath, application.getPackagePath())
                     .set(ReleaseApplication::getPackageSha256, application.getPackageSha256())
+                    // 条件更新不携带实体，自动填充不会执行，这里手动补齐本次操作的审计字段。
+                    .set(ReleaseApplication::getUpdateTime, LocalDateTime.now())
+                    .set(ReleaseApplication::getUpdateUserId, currentUserProvider.getCurrentUserId())
                     .eq(ReleaseApplication::getId, id));
             // 换包后仍指向同一文件（例如历史包就是原上传包）时不能清理，否则会删掉正在使用的包。
             if (!Objects.equals(replacedPackagePath, application.getPackagePath())) {

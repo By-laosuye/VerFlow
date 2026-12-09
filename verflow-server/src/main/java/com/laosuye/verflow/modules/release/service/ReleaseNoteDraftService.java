@@ -54,10 +54,9 @@ public class ReleaseNoteDraftService {
         if (aiConfig.enabled() && range.isEmpty()) {
             // 提交范围为空时没有可分析的内容：模型只会返回空字段（或违反约束编造），
             // 既白等一次推理，又容易被判成失败并给出「智能生成失败」的误导提示，因此直接走规则结果。
+            // 页面提示也不追加「已跳过大模型」：范围提示已说明没有新提交，多一句技术说明只是噪音。
             LOGGER.info("提交范围为空，跳过智能生成 buildConfigId={} branch={} baseResolved={}",
                     request.buildConfigId(), branch, range.baseResolved());
-            // 范围提示已说明「没有新的提交」，这里只补充「为什么这次没用大模型」，避免两句重复。
-            warning = appendWarning(warning, "提交范围为空，已跳过大模型生成");
         } else if (aiConfig.enabled()) {
             try {
                 draft = fillMissing(aiReleaseNoteGenerator.generate(noteContext), ruleDraft);
@@ -66,6 +65,11 @@ public class ReleaseNoteDraftService {
                         exception);
                 warning = appendWarning(warning, "智能生成失败，已改用规则生成");
             }
+        }
+        // 提交范围非空但正文提不出可读内容（全是合并提交或空说明）时补一句提示，
+        // 避免页面只留下一个空白输入框让人不知所措；空范围的提示已由范围 warning 承担。
+        if (!range.isEmpty() && isBlank(draft.content())) {
+            warning = appendWarning(warning, "未从提交信息中提取到可读内容，请手工补充发布内容");
         }
         LOGGER.info("生成发布说明草稿 buildConfigId={} branch={} source={} commits={} baseResolved={}",
                 request.buildConfigId(), branch, draft.source(), range.commitCount(), range.baseResolved());

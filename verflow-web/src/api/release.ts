@@ -611,6 +611,26 @@ export async function fetchCurrentOnlineVersion(applicationId: number, environme
   return response.data.data
 }
 
+/** 发布配置漂移项：申请快照值与当前配置值的单项差异。 */
+export interface ReleaseConfigDriftItem {
+  label: string
+  snapshotValue: string | null
+  currentValue: string | null
+}
+
+/** 申请快照与当前发布配置的差异结果；items 为空表示配置未变更。 */
+export interface ReleaseConfigDrift {
+  releaseApplicationId: number
+  configAvailable: boolean
+  items: ReleaseConfigDriftItem[]
+}
+
+/** 查询发布申请快照与当前发布配置的差异，供执行前确认弹窗提示配置已变更。 */
+export async function fetchReleaseConfigDrift(id: number): Promise<ReleaseConfigDrift> {
+  const response = await http.get<ApiResponse<ReleaseConfigDrift>>(`/release-applications/${id}/config-drift`, SILENT_LOADING_CONFIG)
+  return response.data.data
+}
+
 /** 发布失败智能诊断结果。 */
 export interface ReleaseAiDiagnosis {
   summary: string

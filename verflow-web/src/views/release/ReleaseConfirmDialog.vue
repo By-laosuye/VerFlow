@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { Box, Check, Close, Document, InfoFilled, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import { fetchDbScripts } from '@/api/database'
-import { fetchCurrentOnlineVersion } from '@/api/release'
-import type { ReleaseApplication, ReleaseCurrentVersion } from '@/api/release'
+import { fetchCurrentOnlineVersion, fetchReleaseConfigDrift } from '@/api/release'
+import type { ReleaseApplication, ReleaseConfigDrift, ReleaseCurrentVersion } from '@/api/release'
 import { formatDateTime, formatFileSize, shortVersion } from '@/utils/format'
 
 /**
@@ -56,6 +56,9 @@ const unsyncedScriptDates = ref<string[]>([])
 /** 脚本状态查询中状态，查询失败时只隐藏提醒，不影响发布。 */
 const checkingScripts = ref(false)
 
+/** 申请快照与当前发布配置的差异，为空表示未查到差异或无需比对。 */
+const configDrift = ref<ReleaseConfigDrift | null>(null)
+
 // 弹窗打开时按本次发布配置的关联库查询未同步脚本，保证展示的是本次会执行的脚本。
 watch(() => props.modelValue, (open) => {
   if (!open || !props.record) return
@@ -66,6 +69,14 @@ watch(() => props.modelValue, (open) => {
     .then((version) => { currentOnlineVersion.value = version })
     .catch(() => { /* 版本查询失败只显示占位，不影响发布 */ })
     .finally(() => { checkingVersion.value = false })
+
+  // 配置差异只在已保存的申请上比对：新建页的预览数据本身就取自最新配置。
+  configDrift.value = null
+  if (props.record.id > 0) {
+    fetchReleaseConfigDrift(props.record.id)
+      .then((drift) => { configDrift.value = drift })
+      .catch(() => { /* 差异查询失败不阻断发布 */ })
+  }
 
   unsyncedScriptCount.value = 0
   unsyncedScriptDates.value = []
@@ -155,6 +166,25 @@ function confirm(): void {
     </template>
 
       <div v-if="record" class="rc-body">
+        <!-- 申请快照固化后配置又被改动时给出提示,避免用户误以为新配置已生效 -->
+        <section v-if="configDrift && configDrift.items.length > 0" class="rc-drift">
+          <div class="rc-drift-title">
+            <el-icon><WarningFilled /></el-icon>
+            <strong>发布配置在提交后已修改</strong>
+          </div>
+          <div class="rc-drift-hint">
+            本次仍按提交时的快照执行，配置改动不会生效；如需按新配置发布，请删除该申请后重新提交。
+          </div>
+          <ul class="rc-drift-list">
+            <li v-for="item in configDrift.items" :key="item.label">
+              <span class="rc-drift-label">{{ item.label }}</span>
+              <span class="rc-drift-value">{{ item.snapshotValue || '未设置' }}</span>
+              <span class="rc-drift-arrow">→</span>
+              <span class="rc-drift-value rc-drift-current">{{ item.currentValue || '未设置' }}</span>
+            </li>
+          </ul>
+        </section>
+
         <section class="rc-card">
           <div class="rc-card-title"><el-icon><Document /></el-icon>发布概要</div>
           <div class="rc-kv-grid">
@@ -269,6 +299,16 @@ function confirm(): void {
 .rc-close:hover { background: #f1f5f9; color: #334155; }
 .rc-close:disabled { cursor: not-allowed; opacity: .45; }
 .rc-body { display: grid; gap: 12px; }
+.rc-drift { padding: 10px 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; }
+.rc-drift-title { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #b45309; }
+.rc-drift-title .el-icon { font-size: 14px; }
+.rc-drift-hint { margin-top: 6px; font-size: 12px; color: #b45309; line-height: 1.6; }
+.rc-drift-list { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.rc-drift-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.rc-drift-label { min-width: 72px; color: #92400e; }
+.rc-drift-value { color: #78350f; overflow-wrap: anywhere; }
+.rc-drift-current { font-weight: 600; }
+.rc-drift-arrow { color: #d97706; }
 .rc-card { padding: 14px 16px; border: 1px solid #e8edf5; border-radius: 10px; background: #fbfcfe; }
 .rc-card-title { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13px; font-weight: 600; color: #334155; }
 .rc-card-title .el-icon { color: #64748b; font-size: 14px; }

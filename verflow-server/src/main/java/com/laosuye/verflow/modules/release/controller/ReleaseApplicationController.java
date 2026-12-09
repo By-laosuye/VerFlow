@@ -13,6 +13,7 @@ import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseCurrentVersionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseArtifactOptionResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseConfigDriftResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigOptionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseHistoryPackageResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseHostSnapshotResponse;
@@ -116,6 +117,12 @@ public class ReleaseApplicationController {
     @GetMapping("/{id}")
     public ApiResponse<ReleaseApplicationResponse> detail(@PathVariable Long id) {
         return ApiResponse.success(releaseApplicationService.get(id));
+    }
+
+    /** 查询申请快照与当前发布配置的差异,供执行前确认弹窗提示配置已变更;只读,不阻断发布。 */
+    @GetMapping("/{id}/config-drift")
+    public ApiResponse<ReleaseConfigDriftResponse> configDrift(@PathVariable Long id) {
+        return ApiResponse.success(releaseApplicationService.configDrift(id));
     }
 
     /** 修改待执行发布申请的范围、说明与发布包；已执行或已终态的记录不可修改。 */
