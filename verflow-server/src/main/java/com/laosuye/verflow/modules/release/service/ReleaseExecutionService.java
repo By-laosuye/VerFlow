@@ -814,6 +814,7 @@ public class ReleaseExecutionService {
      * 按全局步骤顺序推导各步骤展示状态,并只返回本次发布实际会执行的步骤。
      * ZIP 静态资源不涉及停服、启动与健康检查,非在线打包来源不涉及拉取代码与打包构建,
      * 这些不适用步骤不再进入响应,页面步骤条按应用类型与包来源自适应长度。
+     * 数据库脚本步骤固定保留:未关联数据库时展示为成功,跳过原因只写日志,避免步骤条突然少一个节点。
      */
     private List<ReleaseExecutionStepResponse> buildSteps(ReleaseApplication application) {
         boolean onlineBuild = PackageSourceType.ONLINE_BUILD.getCode().equals(application.getPackageSourceType());
@@ -823,7 +824,7 @@ public class ReleaseExecutionService {
         boolean platformScript = platformScript(application);
         List<ReleaseExecutionStepResponse> steps = new ArrayList<>();
         for (ReleaseStep step : ReleaseStep.values()) {
-            if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) continue;
+            if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, platformScript)) continue;
             steps.add(new ReleaseExecutionStepResponse(step.getCode(), step.getStepName(),
                     resolveStepStatus(application, step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked,
                             platformScript)));
@@ -837,14 +838,19 @@ public class ReleaseExecutionService {
      * 执行已终止时当前步骤之后(含未执行到的结果汇总)一律返回“未执行”,
      * 避免失败步骤后面夹着灰色待排队步骤、末尾结果汇总却是红色的矛盾展示。
      * 不适用的步骤已由 {@link #buildSteps} 过滤,此处的跳过分支仅作防御。
+     * 数据库脚本步骤例外:未关联数据库时无需真实执行,节点固定展示为完成,跳过说明只写入日志。
      */
     private String resolveStepStatus(ReleaseApplication application, ReleaseStep step, boolean onlineBuild,
             boolean zipPackage, boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
+        // 未关联数据库时该步骤不执行，但节点保留并标记为成功，日志中已记录跳过原因
+        if (ReleaseStep.DB_MIGRATION == step && !databaseLinked) {
+            return ReleaseStatus.SUCCESS.getValue();
+        }
         String status = application.getStatus();
         int currentIndex = ReleaseStep.indexOf(application.getCurrentStep());
         boolean waiting = ReleaseStatus.WAITING.getValue().equals(status);
         boolean notStarted = waiting || currentIndex < 0;
-        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) {
+        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, platformScript)) {
             if (notStarted) return "待排队";
             if (step.ordinal() <= currentIndex) return "跳过";
             return ReleaseStatus.RUNNING.getValue().equals(status) ? "待排队" : "未执行";
@@ -871,11 +877,10 @@ public class ReleaseExecutionService {
         return "未执行";
     }
 
-    /** 判断步骤在本次发布中是否不适用,不适用时页面展示为跳过。 */
+    /** 判断步骤在本次发布中是否不适用,不适用时页面展示为跳过;数据库脚本步骤始终保留在步骤条中。 */
     private boolean isSkippedStep(ReleaseStep step, boolean onlineBuild, boolean zipPackage,
-            boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
+            boolean healthCheckEnabled, boolean platformScript) {
         if (ReleaseStep.GIT_CHECKOUT == step || ReleaseStep.BUILD_PACKAGE == step) return !onlineBuild;
-        if (ReleaseStep.DB_MIGRATION == step) return !databaseLinked;
         if (ReleaseStep.WRITE_SCRIPT == step) return zipPackage || !platformScript;
         // 平台生成的脚本自带先停后启,停止动作并入启动步骤,页面上不再显示独立的停止步骤
         if (ReleaseStep.STOP_SERVICE == step) return zipPackage || platformScript;
