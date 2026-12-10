@@ -325,21 +325,62 @@ public class ReleaseExecutionService {
 
             finishByHostResult(application, logFile);
         } catch (ReleaseCancelledException exception) {
-            markUnstartedHosts(id, ReleaseStatus.CANCELLED.getValue(), "取消前未开始执行");
+            markUnstartedHostsQuietly(id, ReleaseStatus.CANCELLED.getValue(), "取消前未开始执行");
             finish(application, resolvedLogFile, ReleaseStatus.CANCELLED.getValue(), null, "发布已取消");
         } catch (ReleaseTimeoutException exception) {
-            markUnstartedHosts(id, ReleaseStatus.NOT_EXECUTED.getValue(), PENDING_REASON_PREFIX + exception.getMessage());
+            markUnstartedHostsQuietly(id, ReleaseStatus.NOT_EXECUTED.getValue(),
+                    PENDING_REASON_PREFIX + exception.getMessage());
             finish(application, resolvedLogFile, ReleaseStatus.TIMEOUT.getValue(), exception.getMessage(), "发布超时");
         } catch (Exception exception) {
             LOGGER.error("发布执行失败 releaseApplicationId={} executionNo={}", id, application.getExecutionNo(),
                     exception);
             String reason = conciseReason(exception);
-            markUnstartedHosts(id, ReleaseStatus.NOT_EXECUTED.getValue(), PENDING_REASON_PREFIX + reason);
+            markUnstartedHostsQuietly(id, ReleaseStatus.NOT_EXECUTED.getValue(), PENDING_REASON_PREFIX + reason);
             finish(application, resolvedLogFile, ReleaseStatus.FAILED.getValue(), reason, "发布失败");
         } finally {
+            // 收尾资源释放必须独立兜底：Redis 抖动时若让异常抛出线程，
+            // 它会覆盖上面刚写入的终态结果，记录就永久停在「执行中」。
+            releaseConcurrencyQuietly(application);
+        }
+    }
+
+    /**
+     * 收敛未开始主机的静默版本。
+     * 写库失败只记日志，不阻断后续终态写入——主机状态是辅助信息，终态才是记录是否收口的依据。
+     *
+     * @param releaseApplicationId 发布申请主键
+     * @param status 目标状态
+     * @param reason 状态说明
+     */
+    private void markUnstartedHostsQuietly(Long releaseApplicationId, String status, String reason) {
+        try {
+            markUnstartedHosts(releaseApplicationId, status, reason);
+        } catch (RuntimeException exception) {
+            LOGGER.error("标记未开始主机失败 releaseApplicationId={} status={}", releaseApplicationId, status,
+                    exception);
+        }
+    }
+
+    /**
+     * 静默释放发布锁与取消标记。
+     * 两者都是 Redis 操作，网络抖动时极易超时；释放失败最多让锁按 TTL 自然过期，
+     * 绝不能影响已经写入的终态，也不能让异常逃出执行线程。
+     *
+     * @param application 本次执行对应的发布申请
+     */
+    private void releaseConcurrencyQuietly(ReleaseApplication application) {
+        try {
             releaseConcurrencyService.release(application.getApplicationId(), application.getEnvironmentId(),
                     application.getExecutionNo());
+        } catch (RuntimeException exception) {
+            LOGGER.error("释放发布锁失败，锁将在 TTL 到期后自动释放 releaseApplicationId={} executionNo={}",
+                    application.getId(), application.getExecutionNo(), exception);
+        }
+        try {
             releaseConcurrencyService.clearCancel(application.getExecutionNo());
+        } catch (RuntimeException exception) {
+            LOGGER.error("清理取消标记失败 releaseApplicationId={} executionNo={}", application.getId(),
+                    application.getExecutionNo(), exception);
         }
     }
 
@@ -537,6 +578,8 @@ public class ReleaseExecutionService {
     /**
      * 写入发布终态。
      * 先写日志再更新状态,保证页面看到终态时最后一条日志已经落盘。
+     * 写库失败不向上抛出:终态是整条收尾链的最后一环,异常逃出去会让调用方的
+     * finally 逻辑跟着中断,记录永久停在「执行中」,只能靠重启恢复兜底。
      */
     private void finish(ReleaseApplication application, Path logFile, String status, String failureReason,
             String message) {
@@ -545,20 +588,31 @@ public class ReleaseExecutionService {
         } catch (RuntimeException exception) {
             LOGGER.warn("写入发布结束日志失败 releaseApplicationId={}", application.getId(), exception);
         }
-        ReleaseApplication latest = releaseApplicationMapper.selectById(application.getId());
-        if (latest == null) return;
-        ReleaseApplication update = new ReleaseApplication();
-        update.setId(latest.getId());
-        update.setStatus(status);
-        update.setFailureReason(limitReason(failureReason));
-        update.setEndTime(LocalDateTime.now());
-        update.setDurationSeconds(latest.getStartTime() == null ? 0
-                : (int) Duration.between(latest.getStartTime(), LocalDateTime.now()).toSeconds());
-        // 成功时把当前步骤推进到结果汇总;失败、超时、取消保留失败步骤便于页面定位
-        if (ReleaseStatus.SUCCESS.getValue().equals(status)) {
-            update.setCurrentStep(ReleaseStep.FINISH.getCode());
+        try {
+            ReleaseApplication latest = releaseApplicationMapper.selectById(application.getId());
+            if (latest == null) {
+                LOGGER.warn("发布申请已不存在，跳过终态写入 releaseApplicationId={}", application.getId());
+                return;
+            }
+            ReleaseApplication update = new ReleaseApplication();
+            update.setId(latest.getId());
+            update.setStatus(status);
+            update.setFailureReason(limitReason(failureReason));
+            update.setEndTime(LocalDateTime.now());
+            update.setDurationSeconds(latest.getStartTime() == null ? 0
+                    : (int) Duration.between(latest.getStartTime(), LocalDateTime.now()).toSeconds());
+            // 成功时把当前步骤推进到结果汇总;失败、超时、取消保留失败步骤便于页面定位
+            if (ReleaseStatus.SUCCESS.getValue().equals(status)) {
+                update.setCurrentStep(ReleaseStep.FINISH.getCode());
+            }
+            releaseApplicationMapper.updateById(update);
+        } catch (RuntimeException exception) {
+            LOGGER.error("写入发布终态失败，记录将停留在执行中，等待启动恢复收敛 releaseApplicationId={} status={}",
+                    application.getId(), status, exception);
+            appendQuietly(application, ReleaseStep.FINISH.getCode(),
+                    "终态写入数据库失败，记录可能停留在执行中：" + exception.getMessage());
+            return;
         }
-        releaseApplicationMapper.updateById(update);
         recordSystemTerminalLog(application, status, failureReason);
     }
 
@@ -768,7 +822,7 @@ public class ReleaseExecutionService {
         try {
             releaseLogService.append(resolveLogFile(application), null, stepCode, message);
         } catch (RuntimeException exception) {
-            LOGGER.warn("写入取消日志失败 releaseApplicationId={}", application.getId(), exception);
+            LOGGER.warn("写入执行日志失败 releaseApplicationId={}", application.getId(), exception);
         }
     }
 
