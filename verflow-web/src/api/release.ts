@@ -403,6 +403,11 @@ export interface ReleaseExecutionStreamHandlers {
   onLog: (chunk: ReleaseExecutionLog) => void
   /** 执行与日志均已结束。 */
   onDone: () => void
+  /**
+   * 收到任意一帧（含服务端心跳注释）时回调。
+   * 用于判定连接是否仍然活着：连接半死时既不报错也不来数据，只能靠心跳超时发现。
+   */
+  onActivity?: () => void
 }
 
 /**
@@ -451,7 +456,12 @@ function dispatchStreamFrame(frame: string, handlers: ReleaseExecutionStreamHand
   let event = 'message'
   const data: string[] = []
   for (const line of frame.split('\n')) {
-    if (!line || line.startsWith(':')) continue
+    // 心跳注释不带数据，但同样说明连接还在，先记一次活动再跳过
+    if (line.startsWith(':')) {
+      handlers.onActivity?.()
+      continue
+    }
+    if (!line) continue
     if (line.startsWith('event:')) {
       event = line.slice(6).trim()
     } else if (line.startsWith('data:')) {
@@ -460,6 +470,7 @@ function dispatchStreamFrame(frame: string, handlers: ReleaseExecutionStreamHand
   }
   if (data.length === 0) return
   const payload = data.join('\n')
+  handlers.onActivity?.()
   try {
     if (event === 'progress') {
       handlers.onProgress(JSON.parse(payload) as ReleaseExecution)

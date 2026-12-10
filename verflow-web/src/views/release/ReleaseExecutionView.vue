@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -10,7 +10,6 @@ import {
   Download,
   Loading,
   MagicStick,
-  Refresh,
   WarningFilled,
 } from '@element-plus/icons-vue'
 import DbScriptLogDrawer from '@/views/database/DbScriptLogDrawer.vue'
@@ -55,6 +54,8 @@ const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 
 /** 退化为轮询时的刷新间隔毫秒。 */
 const POLL_INTERVAL = 1500
+/** 轮询连续成功达到该次数后，尝试换回实时通道。 */
+const POLL_UPGRADE_AFTER = 6
 /** 轮询失败时的退避间隔。 */
 const RETRY_DELAYS = [1000, 2000, 5000, 10000]
 /** 本地保留的日志最大字符数,避免长时间运行占满内存。 */
@@ -63,6 +64,15 @@ const MAX_LOG_CHARS = 400_000
 const LOG_CHUNK_CHARS = 16_000
 /** 实时流异常后的重连间隔。 */
 const RECONNECT_DELAY = 1500
+/** 连接活动看门狗的检查间隔。 */
+const ACTIVITY_CHECK_MILLIS = 10_000
+/**
+ * 超过该时长收不到任何事件（含服务端 15s 心跳）即判定连接失效。
+ * 取 45s 是为了容忍推送稀疏：执行卡在长步骤时只有心跳，不能被误判成断线。
+ */
+const ACTIVITY_TIMEOUT_MILLIS = 45_000
+/** 单次进入页面追平历史日志的字节上限，避免长日志把首屏拖久。 */
+const MAX_CATCH_UP_BYTES = 1_500_000
 
 /** 日志分块,用于增量渲染与按块裁剪。 */
 interface LogChunk {
@@ -107,10 +117,22 @@ const pollMode = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let retryIndex = 0
+/** 轮询连续成功次数，达到阈值后尝试换回实时通道。 */
+let pollSuccessCount = 0
 let stopped = false
 let streamAbort: AbortController | null = null
 let pendingLog = ''
 let logFlushScheduled = false
+/** 首次启动链路是否已执行,用于区分首次挂载与 keep-alive 复活。 */
+let bootstrapped = false
+/** 是否已经历过一次激活:首次激活由 onMounted 负责启动,不能重复 bootstrap。 */
+let activatedOnce = false
+/** 最近一次收到服务端事件的时间戳,含心跳注释。 */
+let lastActivityAt = 0
+/** 连接活动看门狗定时器。 */
+let activityTimer: number | undefined
+/** 本轮追平历史日志已读取的字节数,用于控制首屏读取预算。 */
+let caughtUpBytes = 0
 
 /** 申请是否已进入终态。 */
 const terminal = computed(() => ['成功', '失败', '已取消', '超时'].includes(execution.value?.status ?? ''))
@@ -234,7 +256,25 @@ onMounted(() => {
     ElMessage.error('发布申请编号不合法')
     return
   }
+  bootstrapped = true
   void bootstrap()
+})
+
+/**
+ * keep-alive 复活时重新建立进度链路。
+ * 布局层用 keep-alive 缓存页面,离开时 teardown() 已把 stopped 置为 true,
+ * 组件不会重新挂载,onMounted 也不会再跑,若不在这里复位并重启,
+ * 进度与日志会永久停在离开那一刻。
+ */
+onActivated(() => {
+  // 首次激活紧跟在 onMounted 之后,链路已由 onMounted 启动,这里直接跳过
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  if (!bootstrapped) return
+  if (terminal.value && logFinished.value) return
+  void resume()
 })
 
 onBeforeUnmount(() => {
@@ -273,6 +313,21 @@ async function bootstrap(): Promise<void> {
   openStream()
 }
 
+/**
+ * 从 keep-alive 缓存复活:清掉旧连接与脏状态后按首次加载的流程重启。
+ * 必须走 bootstrap 而不是直接 openStream,否则断线期间错过的步骤变化要等下次推送才会体现。
+ */
+async function resume(): Promise<void> {
+  stopped = false
+  stopStream()
+  clearTimer()
+  // 复活后允许重新尝试实时通道,不能因为上次退化过就永远停在轮询
+  pollMode.value = false
+  retryIndex = 0
+  pollSuccessCount = 0
+  await bootstrap()
+}
+
 /** 建立 SSE 实时连接,失败或结束后按需重连/退化为轮询。 */
 function openStream(): void {
   if (stopped || pollMode.value) return
@@ -280,6 +335,7 @@ function openStream(): void {
   const controller = new AbortController()
   streamAbort = controller
   streaming.value = true
+  startActivityWatchdog()
   void streamReleaseExecution(
     releaseApplicationId,
     logOffset.value,
@@ -291,6 +347,12 @@ function openStream(): void {
         if (scriptCount !== dbScriptLoadedCount) void loadDbScriptExecutions()
       },
       onLog: (chunk) => applyLog(chunk),
+      // 心跳与任意事件都算连接活动,看门狗据此区分「空闲」与「半死」
+      onActivity: () => {
+        lastActivityAt = Date.now()
+        // 只要还收得到事件，就说明链路已恢复，把中断提示收掉
+        if (connectionIssue.value) connectionIssue.value = false
+      },
       onDone: () => {
         logFinished.value = true
       },
@@ -299,6 +361,8 @@ function openStream(): void {
   )
     .then(() => {
       streaming.value = false
+      // 流已结束(含终态正常收尾),继续监控只会把「已结束」误判成「半死」
+      stopActivityWatchdog()
       if (stopped) return
       if (terminal.value && logFinished.value) return
       // 服务端主动结束连接(例如达到最长推送时长)时自动重连,继续接收增量
@@ -306,10 +370,36 @@ function openStream(): void {
     })
     .catch(() => {
       streaming.value = false
+      stopActivityWatchdog()
       if (stopped || controller.signal.aborted) return
       connectionIssue.value = true
       startPolling()
     })
+}
+
+/**
+ * 启动连接活动看门狗。
+ * 代理静默掐断、容器重启后,fetch 流可能既不报错也不再来数据,
+ * 此时既不会进 catch 也不会进 then,只能靠「长时间没有任何事件」把连接判死。
+ */
+function startActivityWatchdog(): void {
+  stopActivityWatchdog()
+  lastActivityAt = Date.now()
+  activityTimer = window.setInterval(() => {
+    if (stopped || pollMode.value) return
+    if (Date.now() - lastActivityAt < ACTIVITY_TIMEOUT_MILLIS) return
+    // 连接未报错却长期静默:主动断开并退化轮询,由轮询兜住后续进度
+    connectionIssue.value = true
+    startPolling()
+  }, ACTIVITY_CHECK_MILLIS)
+}
+
+/** 停止连接活动看门狗。 */
+function stopActivityWatchdog(): void {
+  if (activityTimer !== undefined) {
+    window.clearInterval(activityTimer)
+    activityTimer = undefined
+  }
 }
 
 /** 安排一次实时流重连。 */
@@ -326,6 +416,7 @@ function stopStream(): void {
   streamAbort?.abort()
   streamAbort = null
   streaming.value = false
+  stopActivityWatchdog()
   if (reconnectTimer) {
     clearTimeout(reconnectTimer)
     reconnectTimer = null
@@ -338,6 +429,7 @@ function startPolling(): void {
   stopStream()
   pollMode.value = true
   retryIndex = 0
+  pollSuccessCount = 0
   void tick()
 }
 
@@ -346,14 +438,34 @@ async function tick(): Promise<void> {
   const ok = await refresh()
   if (stopped) return
   if (terminal.value && logFinished.value) return
-  if (ok) {
-    retryIndex = 0
-    schedule(POLL_INTERVAL)
+  if (!ok) {
+    pollSuccessCount = 0
+    const delay = RETRY_DELAYS[Math.min(retryIndex, RETRY_DELAYS.length - 1)]
+    retryIndex += 1
+    schedule(delay)
     return
   }
-  const delay = RETRY_DELAYS[Math.min(retryIndex, RETRY_DELAYS.length - 1)]
-  retryIndex += 1
-  schedule(delay)
+  retryIndex = 0
+  pollSuccessCount += 1
+  // 轮询持续成功说明网络已恢复，主动尝试唤回实时通道，
+  // 否则一次抖动就会让整个任务期间都停留在轮询上
+  if (pollSuccessCount >= POLL_UPGRADE_AFTER) {
+    pollSuccessCount = 0
+    tryUpgradeStream()
+    return
+  }
+  schedule(POLL_INTERVAL)
+}
+
+/**
+ * 尝试从轮询切回实时通道。
+ * 成功由 SSE 接管后续推送；失败会在 openStream 的 catch 里重新启动轮询，
+ * 不会让页面失去继续刷新的能力。
+ */
+function tryUpgradeStream(): void {
+  if (stopped || terminal.value) return
+  pollMode.value = false
+  openStream()
 }
 
 /** 安排下一次轮询。 */
@@ -375,6 +487,9 @@ function clearTimer(): void {
 async function refresh(): Promise<boolean> {
   if (loading.value) return true
   loading.value = true
+  // 追平预算按「每次刷新」重新计算：轮询模式下日志只能靠这里补，
+  // 若沿用页面生命周期累计值，预算一旦耗尽日志就再也不更新。
+  caughtUpBytes = 0
   try {
     execution.value = await fetchReleaseExecution(releaseApplicationId, true)
     if (execution.value?.versionNo) {
@@ -419,12 +534,16 @@ function openDbScriptLog(execution: DbScriptExecution): void {
   dbLogVisible.value = true
 }
 
-/** 从上次偏移量继续读取日志,单次最多补齐若干分片,避免大日志追赶过慢。 */
+/**
+ * 从上次偏移量继续读取日志。
+ * 刷新或首次进入时 offset 从 0 开始,长任务的历史日志可能很大,
+ * 因此按累计字节预算追平,超出部分交给实时流继续补,避免首屏长时间空白。
+ */
 async function loadLogs(): Promise<void> {
-  for (let round = 0; round < 8; round++) {
-    if (logFinished.value) return
+  while (!logFinished.value && caughtUpBytes < MAX_CATCH_UP_BYTES) {
     const result = await fetchReleaseExecutionLogs(releaseApplicationId, logOffset.value, true)
     applyLog(result)
+    caughtUpBytes += result.content.length
     if (!result.content) return
   }
 }
@@ -484,12 +603,13 @@ function scrollToBottom(): void {
   void nextTick(() => scheduleScroll())
 }
 
-/** 手动刷新:短暂切回 HTTP 快照,随后恢复实时连接。 */
+/** 重新对齐服务端快照并恢复实时连接：取消执行后与用户手动兜底时复用。 */
 async function manualRefresh(): Promise<void> {
   stopStream()
   clearTimer()
   pollMode.value = false
   retryIndex = 0
+  pollSuccessCount = 0
   const ok = await refresh()
   if (stopped) return
   if (terminal.value && logFinished.value) return
@@ -743,7 +863,6 @@ function backupNamedByExecutionNo(path: string): boolean {
     <div class="page-toolbar">
       <el-button :icon="ArrowLeft" text class="back-button" @click="goBack">返回发布申请</el-button>
       <div class="header-actions">
-        <el-button v-if="!terminal" :icon="Refresh" :loading="loading" @click="manualRefresh">刷新</el-button>
         <el-button v-if="execution && !terminal" type="danger" plain :loading="cancelling" @click="cancel">取消执行</el-button>
         <el-button
           v-if="execution && execution.status === '成功'"
@@ -760,7 +879,7 @@ function backupNamedByExecutionNo(path: string): boolean {
       type="warning"
       show-icon
       :closable="false"
-      title="实时连接暂不可用，已自动重试"
+      title="实时连接已中断，正在用轮询继续同步"
       description="页面会继续以轮询方式刷新进度与日志；若已执行完成，可点击刷新查看最终结果。"
     />
 
