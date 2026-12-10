@@ -587,17 +587,25 @@ export interface ReleaseNoteDraft {
 
 /**
  * 生成发布说明草稿的专用超时时间。
- * 一次生成包含两段耗时:受控 Git 拉取(实测 5~10s)与模型生成(实测 10s 左右),
- * 叠加后已超过 axios 默认 15s,因此单独放宽,避免前端先行中断导致页面误报超时。
+ * 后端两段耗时相加才是真实上限：受控 Git 拉取实测 5~10s，模型读超时 60s，
+ * 因此前端放到 70s，避免在服务端本可以返回结果时先行中断，把「慢」误判成「失败」。
+ * 等待期间页面不阻塞、且提供跳过入口，等久一点不会伤体验；反过来过早切断才是真损失。
  */
-const NOTE_DRAFT_TIMEOUT_MILLIS = 120_000
+const NOTE_DRAFT_TIMEOUT_MILLIS = 70_000
 
-/** 根据提交范围生成发布说明草稿;生成可能耗时十余秒,由发布说明区局部状态承接,跳过全局遮罩。 */
-export async function fetchReleaseNoteDraft(payload: ReleaseNoteDraftPayload): Promise<ReleaseNoteDraft> {
+/**
+ * 根据提交范围生成发布说明草稿。
+ * 生成期间由发布说明区局部状态承接,跳过全局遮罩;
+ * 传入 signal 时用户点「跳过」可立即中断请求,不必等到超时。
+ */
+export async function fetchReleaseNoteDraft(
+  payload: ReleaseNoteDraftPayload,
+  signal?: AbortSignal,
+): Promise<ReleaseNoteDraft> {
   const response = await http.post<ApiResponse<ReleaseNoteDraft>>(
     '/release-applications/release-note-draft',
     payload,
-    { ...SILENT_LOADING_CONFIG, timeout: NOTE_DRAFT_TIMEOUT_MILLIS },
+    { ...SILENT_LOADING_CONFIG, timeout: NOTE_DRAFT_TIMEOUT_MILLIS, signal },
   )
   return response.data.data
 }

@@ -29,6 +29,7 @@ import type {
   ReleaseApplicationUpdatePayload,
 } from '@/api/release'
 import ReleaseConfirmDialog from './ReleaseConfirmDialog.vue'
+import ReleaseNoteCompareDialog from './ReleaseNoteCompareDialog.vue'
 import ReleasePackageSelector from './ReleasePackageSelector.vue'
 
 /**
@@ -99,14 +100,24 @@ const showContentWarning = computed(() => Boolean(draftWarning.value.trim()) && 
 /** 待应用的草稿：说明字段已有内容时不自动覆盖,由用户确认后再写入。 */
 const pendingDraft = ref<ReleaseNoteDraft | null>(null)
 /**
+ * 生成结果对比弹窗是否可见。
+ * 「应用生成结果」会覆盖已填内容，属于不可撤销的写入，
+ * 所以先并排展示「当前内容 / 生成结果」，看清楚再确认。
+ */
+const noteCompareVisible = ref(false)
+/**
  * 最近一次自动填充到表单的说明内容。
  * 用于区分「用户自己写的」和「上次自动生成的」：切换分支后若内容仍是这份自动填充结果，
  * 说明用户没动过，直接覆盖成新草稿即可，不必再让他手动点一次应用。
  */
 let autoFilledNote: { content: string; description: string; rollbackDescription: string } | null = null
-/** 已排入防抖队列、尚未真正发起草稿生成；此时提交同样会漏掉新说明。 */
+/** 已排入防抖队列、尚未真正发起草稿生成。 */
 const draftQueued = ref(false)
-/** 发布说明生成中（含防抖等待）：此时提交只会保存旧说明，提交按钮需要暂时禁用。 */
+/**
+ * 发布说明生成中（含防抖等待）。
+ * 仅用于展示「正在生成」状态与跳过入口，不再禁用保存与提交按钮：
+ * 草稿只是辅助填写，不该成为发起发布的前置条件。
+ */
 const noteDrafting = computed(() => draftLoading.value || draftQueued.value)
 /** 草稿请求序号：切换分支或配置后丢弃先发后到的过期响应。 */
 let draftRequestSeq = 0
@@ -116,6 +127,21 @@ let lastDraftKey = ''
 let draftTimer: number | undefined
 /** 切换分支到发起生成的防抖间隔，短到用户无感、又能滤掉连续点击。 */
 const DRAFT_DEBOUNCE_MILLIS = 300
+
+/** 最近一次草稿的生成入参，供「重新生成」复用，不必再解析 key 字符串。 */
+const lastDraftPayload = ref<{ buildConfigId: number; branchName: string } | null>(null)
+/** 当前在途草稿请求的终止器，切分支或发起新请求时中断旧请求，避免过期结果回填。 */
+let draftAbort: AbortController | null = null
+/** 生成中已等待秒数，让用户看到真实进度而不是只有一个转圈。 */
+const draftElapsedSeconds = ref(0)
+/** 已等待秒数的计时器句柄。 */
+let draftElapsedTimer: number | undefined
+/** 等待超过该秒数后追加引导文案，提示可以先手工填写或直接提交。 */
+const DRAFT_SLOW_SECONDS = 10
+/** 生成中且已偏慢：追加引导，避免用户以为只能干等。 */
+const draftSlowHint = computed(() => noteDrafting.value && draftElapsedSeconds.value >= DRAFT_SLOW_SECONDS)
+/** 生成结束后仍可手动重新生成一次，属于用户主动行为，不自动触发。 */
+const canRegenerate = computed(() => !noteDrafting.value && lastDraftPayload.value !== null)
 
 /** 当前选中的发布配置。 */
 const selectedConfig = computed(
@@ -191,12 +217,17 @@ async function initialize(): Promise<void> {
     window.clearTimeout(draftTimer)
     draftTimer = undefined
   }
+  draftAbort?.abort()
+  draftAbort = null
+  stopDraftElapsed()
+  lastDraftPayload.value = null
   draftLoading.value = false
   draftQueued.value = false
   draftSourceLabel.value = ''
   draftCommitCount.value = 0
   draftWarning.value = ''
   pendingDraft.value = null
+  noteCompareVisible.value = false
   autoFilledNote = null
   selectedConfigId.value = null
   hostOptions.value = []
@@ -300,6 +331,10 @@ function toPackageSelection(record: ReleaseApplication): ReleasePackageSelection
 async function changeConfig(value: number[] | null): Promise<void> {
   const path = Array.isArray(value) ? value : []
   const configId = path.length === 3 ? Number(path[2]) : null
+  // 换了配置后旧配置的草稿已无意义：作废在途请求与跳过记忆，避免旧分支内容落到新配置表单里。
+  freezeNoteDraft()
+  lastDraftKey = ''
+  lastDraftPayload.value = null
   selectedConfigId.value = configId
   hostOptions.value = []
   form.hostIds = []
@@ -337,10 +372,14 @@ function handleNoteContextReady(payload: { buildConfigId: number; branchName: st
   // 同一构建配置与分支只生成一次：重复请求既慢又会让说明区反复闪烁
   if (key === lastDraftKey) return
   lastDraftKey = key
+  lastDraftPayload.value = payload
   // 切换分支立刻作废在途的旧请求，避免防抖期内旧分支的草稿先回填一次造成内容闪烁。
   draftRequestSeq += 1
-  // 防抖等待期也要算作「生成中」，否则这 300ms 内点提交会漏掉即将回填的说明。
+  draftAbort?.abort()
+  draftAbort = null
+  // 防抖等待期也算作「生成中」，状态区据此展示等待秒数与进度。
   draftQueued.value = true
+  startDraftElapsed()
   if (draftTimer !== undefined) window.clearTimeout(draftTimer)
   draftTimer = window.setTimeout(() => {
     draftTimer = undefined
@@ -358,7 +397,13 @@ async function generateNoteDraft(payload: { buildConfigId: number; branchName: s
   draftQueued.value = false
   draftLoading.value = true
   pendingDraft.value = null
+  noteCompareVisible.value = false
   draftWarning.value = ''
+  draftAbort?.abort()
+  const controller = new AbortController()
+  draftAbort = controller
+  // 防抖队列已经在计时，这里不重新从 0 开始，避免秒数归零跳动。
+  if (draftElapsedTimer === undefined) startDraftElapsed()
   try {
     const draft = await fetchReleaseNoteDraft({
       buildConfigId: payload.buildConfigId,
@@ -366,55 +411,132 @@ async function generateNoteDraft(payload: { buildConfigId: number; branchName: s
       applicationName: config?.applicationName ?? null,
       environmentName: config?.environmentName ?? null,
       hostCount: form.hostIds.length,
-    })
+    }, controller.signal)
     if (seq !== draftRequestSeq) return
-    if (hasManualNoteContent()) {
-      pendingDraft.value = draft
-    } else {
-      fillDraft(draft)
-    }
+    applyDraft(draft)
   } catch (error) {
     if (seq !== draftRequestSeq) return
+    // 被新请求或提交动作中断的旧请求，状态已由发起方接管，不再覆盖提示。
+    if (isAbortError(error)) return
     // 草稿只是辅助填写,失败不打断表单,只在说明区给出提示。
-    draftWarning.value = getRequestErrorMessage(error, '根据提交生成发布说明失败,请手工填写')
+    draftWarning.value = isTimeoutError(error)
+      ? '生成超时（70 秒），可重试或手工填写发布内容'
+      : getRequestErrorMessage(error, '根据提交生成发布说明失败,请手工填写')
   } finally {
-    if (seq === draftRequestSeq) draftLoading.value = false
+    if (seq === draftRequestSeq) {
+      draftLoading.value = false
+      draftAbort = null
+      stopDraftElapsed()
+    }
   }
+}
+
+/** 用户主动重新生成：按上次入参直接再请求一次，不再走防抖。 */
+function regenerateNoteDraft(): void {
+  const payload = lastDraftPayload.value
+  if (!payload || noteDrafting.value) return
+  void generateNoteDraft(payload)
+}
+
+/** 开始累计等待秒数，重复调用时从 0 重新计时。 */
+function startDraftElapsed(): void {
+  stopDraftElapsed()
+  draftElapsedSeconds.value = 0
+  draftElapsedTimer = window.setInterval(() => {
+    draftElapsedSeconds.value += 1
+  }, 1000)
+}
+
+/** 停止等待计时，保留最后一次秒数供状态文案使用。 */
+function stopDraftElapsed(): void {
+  if (draftElapsedTimer === undefined) return
+  window.clearInterval(draftElapsedTimer)
+  draftElapsedTimer = undefined
+}
+
+/** 判断是否为主动中断（点「跳过」或切换分支导致），这类错误不该展示成生成失败。 */
+function isAbortError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code
+  return code === 'ERR_CANCELED'
+}
+
+/** 判断是否为请求超时，超时要给出与普通失败不同的引导文案。 */
+function isTimeoutError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code
+  return code === 'ECONNABORTED' || code === 'ETIMEDOUT'
+}
+
+/** 三个说明字段的统一键名，按字段合并草稿时复用。 */
+type NoteField = 'content' | 'description' | 'rollbackDescription'
+
+/**
+ * 判断单个字段能否被草稿覆盖。
+ * 只有两种情况算「可以写」：字段为空，或字段内容仍是上一次自动填充的值（用户没改过）。
+ * 用户手写的、以及编辑页回显的历史说明都属于不可覆盖，
+ * 这样等待期间随手填的内容不会被迟到的草稿冲掉。
+ */
+function canOverwriteField(field: NoteField): boolean {
+  if (!form[field].trim()) return true
+  return autoFilledNote !== null && form[field] === autoFilledNote[field]
 }
 
 /**
- * 判断说明内容是否被手动填写或修改过。
- * 三个字段都为空、或与上一次自动填充的内容完全一致时返回 false（可以安全覆盖）；
- * 回显的历史说明、用户自己写的都返回 true（必须由用户确认后再覆盖）。
+ * 把草稿写入表单：默认按字段合并，force 为 true 时才全量覆盖。
+ * 合并只更新空白字段和「仍是上次自动填充」的字段，用户手写的字段原样保留；
+ * 有字段被保留时留一份待应用草稿，用户可点「应用生成结果」显式全量替换。
  */
-function hasManualNoteContent(): boolean {
-  if (!form.content.trim() && !form.description.trim() && !form.rollbackDescription.trim()) return false
-  if (!autoFilledNote) return true
-  return form.content !== autoFilledNote.content
-    || form.description !== autoFilledNote.description
-    || form.rollbackDescription !== autoFilledNote.rollbackDescription
-}
-
-/** 把草稿写入三个说明字段，并记录来源与范围提示。 */
-function fillDraft(draft: ReleaseNoteDraft): void {
-  form.content = draft.content
-  form.description = draft.description
-  form.rollbackDescription = draft.rollbackDescription
-  // 记下这次自动填充的内容，下次切换分支时据此判断用户有没有改过。
-  autoFilledNote = {
-    content: draft.content,
-    description: draft.description,
-    rollbackDescription: draft.rollbackDescription,
+function applyDraft(draft: ReleaseNoteDraft, force = false): void {
+  let keptCount = 0
+  // 只更新真正写入的字段，未写入的字段保留上一次自动填充值，
+  // 下一轮判断才能继续识别出「这段是用户手写的」。
+  const nextAuto = { ...(autoFilledNote ?? { content: '', description: '', rollbackDescription: '' }) }
+  const fields: NoteField[] = ['content', 'description', 'rollbackDescription']
+  for (const field of fields) {
+    if (force || canOverwriteField(field)) {
+      form[field] = draft[field]
+      nextAuto[field] = draft[field]
+    } else {
+      keptCount += 1
+    }
   }
+  autoFilledNote = nextAuto
   draftSourceLabel.value = `${draft.sourceLabel} · ${draft.commitCount} 条提交`
   draftCommitCount.value = draft.commitCount
   draftWarning.value = draft.warning ?? ''
-  pendingDraft.value = null
+  pendingDraft.value = keptCount > 0 && !force ? draft : null
+  // 没有待应用草稿时对比弹窗失去意义（已应用或新一轮生成替换掉旧草稿），顺手关掉避免留在空态
+  if (!pendingDraft.value) noteCompareVisible.value = false
+  syncConfirmNotePreview()
 }
 
-/** 用户确认后覆盖已有说明内容。 */
-function applyPendingDraft(): void {
-  if (pendingDraft.value) fillDraft(pendingDraft.value)
+/** 草稿回填后同步确认弹窗里的说明预览，避免弹窗显示空说明而实际保存了草稿内容。 */
+function syncConfirmNotePreview(): void {
+  if (!confirmRecord.value) return
+  confirmRecord.value = {
+    ...confirmRecord.value,
+    content: form.content || null,
+    description: form.description || null,
+    rollbackDescription: form.rollbackDescription || null,
+  }
+}
+
+/** 对比弹窗左侧「当前内容」：直接取表单实时值，用户改完再看也准。 */
+const noteCompareCurrent = computed(() => ({
+  content: form.content,
+  description: form.description,
+  rollbackDescription: form.rollbackDescription,
+}))
+
+/** 打开对比弹窗：先让用户看清生成结果与当前内容的差异。 */
+function openNoteCompare(): void {
+  if (!pendingDraft.value) return
+  noteCompareVisible.value = true
+}
+
+/** 弹窗内确认应用：此刻才用草稿全量覆盖，包含此前被保留下来的手写字段。 */
+function confirmApplyPendingDraft(): void {
+  if (pendingDraft.value) applyDraft(pendingDraft.value, true)
+  noteCompareVisible.value = false
 }
 
 /** 判断当前来源是否已选择完整的发布包。 */
@@ -433,16 +555,26 @@ function packageHint(selection: ReleasePackageSelection): string {
   return '请选择构建配置与发布分支'
 }
 
-/** 发布说明仍在生成时拦住保存与提交，避免把还没回填的旧说明固化进申请。 */
-function blockDrafting(): boolean {
-  if (!noteDrafting.value) return false
-  ElMessage.warning('发布说明正在生成，请稍候再提交')
-  return true
+/**
+ * 放弃尚未回填的草稿。
+ * 保存或提交前调用：在途响应一律作废，保证落库内容就是用户此刻看到的输入框内容，
+ * 不会出现「点保存之后草稿才回来、把内容改成另一版」的时序问题。
+ */
+function freezeNoteDraft(): void {
+  draftRequestSeq += 1
+  draftAbort?.abort()
+  draftAbort = null
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer)
+    draftTimer = undefined
+  }
+  draftQueued.value = false
+  draftLoading.value = false
+  stopDraftElapsed()
 }
 
 /** 保存表单:新建时保存待执行申请,编辑时只更新发布范围与说明。 */
 async function save(): Promise<void> {
-  if (blockDrafting()) return
   if (isEdit.value) {
     const updated = await updateApplication()
     if (!updated) return
@@ -460,6 +592,8 @@ async function save(): Promise<void> {
 async function updateApplication(): Promise<boolean> {
   if (submitting.value) return false
   if (!(await validateForm())) return false
+  // 校验通过后才冻结草稿：校验失败时用户还在页面上，不该把正在生成的草稿一并作废。
+  freezeNoteDraft()
   submitting.value = true
   try {
     const payload: ReleaseApplicationUpdatePayload = {
@@ -496,7 +630,6 @@ async function updateApplication(): Promise<boolean> {
 
 /** 提交并执行：先校验表单并弹出确认预览，确认通过后才保存并真正执行。 */
 async function submitAndExecute(): Promise<void> {
-  if (blockDrafting()) return
   if (submitting.value) return
   if (!(await validateForm())) return
   const config = selectedConfig.value
@@ -623,6 +756,8 @@ async function createApplication(): Promise<ReleaseApplication | null> {
   if (!(await validateForm())) return null
   const config = selectedConfig.value
   if (!config) return null
+  // 保存前冻结在途草稿，保证落库内容与用户此刻看到的输入框一致。
+  freezeNoteDraft()
   const selection = packageSelection.value
   submitting.value = true
   try {
@@ -766,13 +901,32 @@ function emptyPackageSelection(): ReleasePackageSelection {
           <p>说明内容随申请快照保存,便于后续执行与回滚时追溯。</p>
         </div>
         <div class="note-status">
-          <span v-if="noteDrafting" class="note-loading">
+          <!-- 状态行保持单行：慢速提示只放进 title，避免撑宽后换行错位 -->
+          <span
+            v-if="noteDrafting"
+            class="note-loading"
+            :title="draftSlowHint ? '生成较慢，可先手动填写说明，或直接保存 / 提交' : undefined"
+          >
             <el-icon class="is-loading"><Loading /></el-icon>
-            正在分析提交并生成
+            <span>正在分析提交并生成</span>
+            <span class="note-elapsed">{{ draftElapsedSeconds }} 秒</span>
           </span>
           <template v-else>
             <el-tag v-if="draftSourceLabel" size="small" :type="draftCommitCount > 0 ? 'success' : 'info'" effect="light">{{ draftSourceLabel }}</el-tag>
-            <el-button v-if="pendingDraft" link type="primary" @click="applyPendingDraft">应用新草稿</el-button>
+            <el-button
+              v-if="pendingDraft"
+              link
+              type="primary"
+              size="small"
+              title="先对比生成结果与当前内容，确认后再覆盖三个说明字段"
+              @click="openNoteCompare"
+            >应用生成结果</el-button>
+            <el-button
+              v-if="canRegenerate"
+              link
+              size="small"
+              @click="regenerateNoteDraft"
+            >重新生成</el-button>
           </template>
         </div>
       </div>
@@ -785,7 +939,7 @@ function emptyPackageSelection(): ReleasePackageSelection {
             <el-input
               v-model="form.content"
               type="textarea"
-              :rows="3"
+              :autosize="{ minRows: 3, maxRows: 8 }"
               maxlength="1000"
               show-word-limit
               placeholder="本次发布包含的功能点或变更内容"
@@ -804,7 +958,7 @@ function emptyPackageSelection(): ReleasePackageSelection {
           <el-input
             v-model="form.description"
             type="textarea"
-            :rows="3"
+            :autosize="{ minRows: 3, maxRows: 8 }"
             maxlength="1000"
             show-word-limit
             placeholder="发布步骤、注意事项或影响范围"
@@ -817,7 +971,7 @@ function emptyPackageSelection(): ReleasePackageSelection {
           <el-input
             v-model="form.rollbackDescription"
             type="textarea"
-            :rows="3"
+            :autosize="{ minRows: 3, maxRows: 8 }"
             maxlength="1000"
             show-word-limit
             placeholder="出现异常时的回滚步骤"
@@ -827,16 +981,11 @@ function emptyPackageSelection(): ReleasePackageSelection {
     </section>
     <footer class="form-actions">
       <el-button @click="goBack">取消</el-button>
-      <el-button
-        :loading="submitting"
-        :disabled="noteDrafting"
-        :title="noteDrafting ? '发布说明正在生成，完成后即可保存' : undefined"
-        @click="save"
-      >{{ isEdit ? '保存修改' : '保存待执行' }}</el-button>
+      <!-- 草稿只是辅助填写，生成中同样可以保存：保存不产生任何发布动作 -->
+      <el-button :loading="submitting" @click="save">{{ isEdit ? '保存修改' : '保存待执行' }}</el-button>
       <el-button
         type="primary"
-        :disabled="submitting || noteDrafting"
-        :title="noteDrafting ? '发布说明正在生成，完成后即可提交' : undefined"
+        :disabled="submitting"
         @click="submitAndExecute"
       >{{ isEdit ? '保存并执行' : '提交并执行' }}</el-button>
     </footer>
@@ -847,8 +996,18 @@ function emptyPackageSelection(): ReleasePackageSelection {
       confirm-text="立即发布"
       cancel-text="取消"
       :loading="submitting"
+      :note-drafting="noteDrafting"
+      :draft-elapsed-seconds="draftElapsedSeconds"
       @confirm="confirmExecute"
       @cancel="cancelExecute"
+    />
+
+    <!-- 应用生成结果前先对比，避免覆盖用户已填写的说明 -->
+    <ReleaseNoteCompareDialog
+      v-model="noteCompareVisible"
+      :draft="pendingDraft"
+      :current="noteCompareCurrent"
+      @confirm="confirmApplyPendingDraft"
     />
   </main>
 </template>
@@ -865,8 +1024,16 @@ function emptyPackageSelection(): ReleasePackageSelection {
 .edit-summary strong { color: #172033; font-weight: 500; overflow-wrap: anywhere; }
 /* 发布说明区：左侧标题说明，右侧草稿生成状态，避免生成提示挤占输入框。 */
 .note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.note-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 2px; font-size: 12px; color: #64748b; }
-.note-loading { display: inline-flex; align-items: center; gap: 6px; }
+/* 说明文案嵌在 note-head 里，需与其它区块的 .form-section > p 保持同一字号与灰度 */
+.note-head p { margin: 7px 0 22px; color: #718096; font-size: 13px; }
+.note-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 1px; font-size: 12px; color: #64748b; }
+/* 状态文字与动作按钮都按单行排布，宽度不够时整体右对齐换行，不会歪到左边 */
+.note-loading { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 秒数用等宽数字，跳动时不抖；颜色与状态文字一致，不额外染色 */
+.note-elapsed { font-variant-numeric: tabular-nums; }
+/* 状态里的动作统一用 Element 链接按钮：跳过与「应用生成结果」同为主色，重新生成用默认灰；
+   容器已用 gap 控制间距，抵消 Element 相邻按钮自带的左边距，避免两处间距不一致 */
+.note-status :deep(.el-button + .el-button) { margin-left: 0; }
 /* 发布内容字段：输入框占满整行，未填写时在框下方给出黄色提示 */
 .note-field { width: 100%; }
 .field-warning { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #fffbeb; color: #b45309; font-size: 12px; line-height: 1.6; }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Box, Check, Close, Document, InfoFilled, Monitor, WarningFilled } from '@element-plus/icons-vue'
+import { Box, Check, Close, Document, InfoFilled, Loading, Monitor, WarningFilled } from '@element-plus/icons-vue'
 import { fetchDbScripts } from '@/api/database'
 import { fetchCurrentOnlineVersion, fetchReleaseConfigDrift } from '@/api/release'
 import type { ReleaseApplication, ReleaseConfigDrift, ReleaseCurrentVersion } from '@/api/release'
@@ -18,10 +18,16 @@ const props = withDefaults(defineProps<{
   confirmText?: string
   cancelText?: string
   loading?: boolean
+  /** 发布说明是否仍在生成：仅新建页在生成中打开弹窗时传入，用于提示可等待也可直接发布。 */
+  noteDrafting?: boolean
+  /** 生成已等待秒数，配合上方提示给出真实进度。 */
+  draftElapsedSeconds?: number
 }>(), {
   confirmText: '开始发布',
   cancelText: '取消',
   loading: false,
+  noteDrafting: false,
+  draftElapsedSeconds: 0,
 })
 
 const emit = defineEmits<{
@@ -32,6 +38,14 @@ const emit = defineEmits<{
 
 /** ZIP 类型应用不支持数据库脚本，不展示该卡片，避免无效的「跳过脚本」提示。 */
 const showDatabaseCard = computed(() => props.record?.applicationType !== 'ZIP')
+
+/**
+ * 三个说明字段是否至少有一个有内容。
+ * 为空时说明卡片仍要展示：发布内容缺失是真实风险，卡片整块消失等于把风险藏起来。
+ */
+const hasNoteContent = computed(() => Boolean(
+  props.record?.content || props.record?.description || props.record?.rollbackDescription,
+))
 
 /** 当前线上版本：按应用与环境查询最近一次成功发布，查询失败时保持空值。 */
 const currentOnlineVersion = ref<ReleaseCurrentVersion | null>(null)
@@ -166,6 +180,11 @@ function confirm(): void {
     </template>
 
       <div v-if="record" class="rc-body">
+        <!-- 生成中点执行：说明仍可能在提交前回填，提示用户可以等也可以直接发布 -->
+        <div v-if="noteDrafting" class="rc-drafting">
+          <el-icon class="is-loading"><Loading /></el-icon>
+          <span>发布说明仍在生成（已等待 {{ draftElapsedSeconds }} 秒），可直接发布，也可返回补充后再说。</span>
+        </div>
         <!-- 申请快照固化后配置又被改动时给出提示,避免用户误以为新配置已生效 -->
         <section v-if="configDrift && configDrift.items.length > 0" class="rc-drift">
           <div class="rc-drift-title">
@@ -261,11 +280,17 @@ function confirm(): void {
           </section>
         </div>
 
-        <section v-if="record.content || record.description || record.rollbackDescription" class="rc-card">
+        <section class="rc-card">
           <div class="rc-card-title"><el-icon><Document /></el-icon>发布说明</div>
-          <div v-if="record.content" class="rc-note"><span>发布内容</span><p>{{ record.content }}</p></div>
-          <div v-if="record.description" class="rc-note"><span>发布说明</span><p>{{ record.description }}</p></div>
-          <div v-if="record.rollbackDescription" class="rc-note"><span>回滚说明</span><p>{{ record.rollbackDescription }}</p></div>
+          <template v-if="hasNoteContent">
+            <div v-if="record.content" class="rc-note"><span>发布内容</span><p>{{ record.content }}</p></div>
+            <div v-if="record.description" class="rc-note"><span>发布说明</span><p>{{ record.description }}</p></div>
+            <div v-if="record.rollbackDescription" class="rc-note"><span>回滚说明</span><p>{{ record.rollbackDescription }}</p></div>
+          </template>
+          <!-- 说明为空不静默：卡片必须留住，让用户在执行前看到这次没有任何变更记录 -->
+          <p v-else class="rc-note-empty">
+            本次未填写发布内容，后续追溯将缺少变更说明；不需要的话可以直接发布。
+          </p>
         </section>
 
         <div class="rc-notice">
@@ -303,6 +328,10 @@ function confirm(): void {
 .rc-drift-title { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #b45309; }
 .rc-drift-title .el-icon { font-size: 14px; }
 .rc-drift-hint { margin-top: 6px; font-size: 12px; color: #b45309; line-height: 1.6; }
+/* 生成中提示：中性蓝，与「配置已修改」的黄色警示区分开 */
+.rc-drafting { display: flex; align-items: flex-start; gap: 6px; padding: 10px 14px; border: 1px solid #bfdbfe; border-radius: 10px; background: #eff6ff; font-size: 12px; color: #1d4ed8; line-height: 1.6; }
+.rc-drafting .el-icon { margin-top: 2px; flex-shrink: 0; font-size: 13px; }
+.rc-note-empty { margin: 0; color: #b45309; font-size: 12px; line-height: 1.6; }
 .rc-drift-list { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
 .rc-drift-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .rc-drift-label { min-width: 72px; color: #92400e; }
