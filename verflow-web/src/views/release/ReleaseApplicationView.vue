@@ -10,13 +10,15 @@ import { fetchEnvironments } from '@/api/environment'
 import type { Environment } from '@/api/environment'
 import {
   deleteReleaseApplication,
+  deleteReleaseApplications,
   executeReleaseApplication,
   fetchReleaseApplications,
   rollbackReleaseApplication,
 } from '@/api/release'
-import type { ReleaseApplication } from '@/api/release'
+import type { ReleaseApplication, ReleaseBatchDeleteResult } from '@/api/release'
 import { formatDateTime, formatFileSize, shortVersion } from '@/utils/format'
 import ReleaseConfirmDialog from './ReleaseConfirmDialog.vue'
+import ReleaseBatchDeleteDialog from './ReleaseBatchDeleteDialog.vue'
 import ReleaseLogDrawer from './ReleaseLogDrawer.vue'
 import { useListQuerySync } from '@/composables/useListQuerySync'
 
@@ -39,6 +41,16 @@ const loading = ref(false)
 const executingId = ref<number | null>(null)
 /** 当前正在删除的申请主键,用于按钮防重复点击。 */
 const deletingId = ref<number | null>(null)
+/** 表格勾选的申请,批量删除的唯一目标来源。 */
+const selectedRecords = ref<ReleaseApplication[]>([])
+/** 批量删除进行中状态,用于按钮 loading 并阻止重复提交。 */
+const batchDeleting = ref(false)
+/** 批量删除确认弹窗可见状态。 */
+const batchDeleteVisible = ref(false)
+/** 弹窗中展示的待删除记录快照,打开时固定,避免弹窗期间勾选变化影响清单。 */
+const batchDeleteTargets = ref<ReleaseApplication[]>([])
+/** 表格实例,删除后用于清空勾选,避免残留已删除行。 */
+const tableRef = ref<{ clearSelection: () => void } | null>(null)
 /** 日志抽屉可见状态。 */
 const logVisible = ref(false)
 /** 当前查看日志的发布申请。 */
@@ -241,11 +253,87 @@ async function remove(record: ReleaseApplication): Promise<void> {
     if (logRecord.value?.id === record.id) logVisible.value = false
     if (records.value.length === 1 && pageNo.value > 1) pageNo.value -= 1
     await loadApplications()
+    // 单条删除同样要清掉勾选,否则批量按钮会把已删除的行留在计数里
+    clearSelection()
   } catch (error) {
     ElMessage.error(getRequestErrorMessage(error, '删除发布记录失败'))
   } finally {
     deletingId.value = null
   }
+}
+
+/** 表格勾选变化时同步批量删除的目标集合。 */
+function onSelectionChange(rows: ReleaseApplication[]): void {
+  selectedRecords.value = rows
+}
+
+/** 执行中的记录禁止勾选:后端同样会拒绝,提前禁选可避免批量结果里出现必然失败项。 */
+function selectable(row: ReleaseApplication): boolean {
+  return row.status !== '执行中'
+}
+
+/** 清空表格勾选,删除后调用,避免残留已不存在的行。 */
+function clearSelection(): void {
+  selectedRecords.value = []
+  tableRef.value?.clearSelection()
+}
+
+/**
+ * 打开批量删除确认弹窗。
+ * 把勾选结果复制成快照,弹窗打开期间即使表格数据刷新,清单也不会变。
+ */
+function openBatchDelete(): void {
+  if (batchDeleting.value || selectedRecords.value.length === 0) return
+  batchDeleteTargets.value = [...selectedRecords.value]
+  batchDeleteVisible.value = true
+}
+
+/**
+ * 批量删除勾选的发布记录。
+ * 单条失败不影响其余记录,后端会逐条返回原因,这里按汇总结果给出可读提示,
+ * 用户只看失败项单独重试即可。
+ */
+async function confirmBatchDelete(): Promise<void> {
+  if (batchDeleting.value || batchDeleteTargets.value.length === 0) return
+  const targets = [...batchDeleteTargets.value]
+  batchDeleting.value = true
+  try {
+    const result = await deleteReleaseApplications(targets.map((item) => item.id))
+    if (result.failedCount === 0) {
+      ElMessage.success(`已删除 ${result.successCount} 条发布记录及其产物`)
+    } else {
+      ElMessage.warning(describeBatchDeleteResult(result))
+    }
+    // 日志抽屉正显示被删除的记录时同步关闭,避免继续请求已删除记录
+    if (logRecord.value && targets.some((item) => item.id === logRecord.value?.id)) logVisible.value = false
+    batchDeleteVisible.value = false
+    clearSelection()
+    await reloadAfterBatchDelete(targets.length)
+    // 清单清空放到关闭与刷新之后,避免弹窗关闭动画期间闪现空列表
+    batchDeleteTargets.value = []
+  } catch (error) {
+    // 整批请求失败(网络或服务异常)时保留弹窗,用户可直接重试
+    ElMessage.error(getRequestErrorMessage(error, '批量删除发布记录失败'))
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
+/** 批量删除结果提示文案:失败项最多列出两条,其余折叠为数量,避免消息过长。 */
+function describeBatchDeleteResult(result: ReleaseBatchDeleteResult): string {
+  const failed = result.items.filter((item) => !item.success)
+  const detail = failed
+    .slice(0, 2)
+    .map((item) => `${item.versionNo ?? `#${item.id}`}：${item.message}`)
+    .join('；')
+  const rest = failed.length > 2 ? `；等 ${failed.length} 项` : ''
+  return `成功 ${result.successCount} 条，失败 ${result.failedCount} 条。${detail}${rest}`
+}
+
+/** 批量删除后刷新列表:当前页被删空时回退一页,避免停留在空白页。 */
+async function reloadAfterBatchDelete(deletedCount: number): Promise<void> {
+  if (deletedCount >= records.value.length && pageNo.value > 1) pageNo.value -= 1
+  await loadApplications()
 }
 
 /** 发布范围摘要展示文案。 */
@@ -315,8 +403,24 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
         </el-select>
         <el-button type="primary" :icon="Search" @click="search">查询</el-button>
         <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+        <!-- 批量删除常驻显示并置右,勾选后才可用,避免按钮随勾选忽隐忽现造成布局跳动 -->
+        <el-button
+          class="batch-delete"
+          type="danger"
+          plain
+          :icon="Delete"
+          :loading="batchDeleting"
+          :disabled="selectedRecords.length === 0"
+          @click="openBatchDelete"
+        >批量删除{{ selectedRecords.length > 0 ? `(${selectedRecords.length})` : '' }}</el-button>
       </div>
-      <el-table :data="records" empty-text="暂无发布申请,点击右上角新建发布创建第一条申请">
+      <el-table
+        ref="tableRef"
+        :data="records"
+        empty-text="暂无发布申请,点击右上角新建发布创建第一条申请"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="44" :selectable="selectable" />
         <el-table-column label="版本" width="120">
           <template #default="{ row }">
             <span class="version-no">{{ row.versionNo }}</span>
@@ -432,12 +536,19 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
       @cancel="confirmRecord = null"
     />
 
+    <ReleaseBatchDeleteDialog
+      v-model="batchDeleteVisible"
+      :records="batchDeleteTargets"
+      :loading="batchDeleting"
+      @confirm="confirmBatchDelete"
+    />
+
     <ReleaseLogDrawer v-model="logVisible" :record="logRecord" />
   </main>
 </template>
 
 <style scoped>
-.release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-git { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; } .package-branch { display: inline-block; max-width: 100%; padding: 0 6px; border-radius: 4px; background: #eff6ff; color: #2563eb; font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; transition: background 0.15s; } .package-branch:hover { background: #dbeafe; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
+.release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .batch-delete { margin-left: auto; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-git { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; } .package-branch { display: inline-block; max-width: 100%; padding: 0 6px; border-radius: 4px; background: #eff6ff; color: #2563eb; font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; transition: background 0.15s; } .package-branch:hover { background: #dbeafe; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
 @media (max-width: 900px) { .release-workspace { padding: 20px 16px 28px; } .workspace-header { flex-direction: column; } .filter-item { width: 100%; } }
 </style>
 

@@ -27,6 +27,7 @@ import com.laosuye.verflow.modules.host.entity.Host;
 import com.laosuye.verflow.modules.host.mapper.HostMapper;
 import com.laosuye.verflow.modules.system.service.SysUserService;
 import com.laosuye.verflow.modules.release.dto.BranchInspectResponse;
+import com.laosuye.verflow.modules.release.dto.ReleaseApplicationBatchDeleteResult;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
@@ -583,6 +584,46 @@ public class ReleaseApplicationService {
         releaseApplicationMapper.deleteById(id);
         LOGGER.info("删除发布申请 releaseApplicationId={} executionNo={} packageSourceType={}", id,
                 application.getExecutionNo(), application.getPackageSourceType());
+    }
+
+    /**
+     * 批量删除发布记录,逐条复用单条删除逻辑并逐条返回结果。
+     *
+     * <p>单条失败不会中断其余记录:执行中、打包任务未结束、文件被占用等原因都只在对应条目上返回,
+     * 由页面提示用户单独重试。清理动作本身可重复执行,因此失败项重试后仍能收敛。
+     * 已被他人删除的记录按成功处理,避免批量操作出现无意义的失败噪音。</p>
+     *
+     * @param ids 发布申请主键列表,调用方已做非空与数量校验
+     * @return 逐条删除结果与成功/失败汇总
+     */
+    public ReleaseApplicationBatchDeleteResult deleteBatch(List<Long> ids) {
+        // 去重保持提交顺序,避免重复点击或多选残留导致同一条记录被删两次
+        List<Long> distinctIds = ids.stream().filter(Objects::nonNull).distinct().toList();
+        List<ReleaseApplicationBatchDeleteResult.Item> items = new ArrayList<>(distinctIds.size());
+        int successCount = 0;
+        int failedCount = 0;
+        for (Long id : distinctIds) {
+            ReleaseApplication application = releaseApplicationMapper.selectById(id);
+            if (application == null) {
+                items.add(new ReleaseApplicationBatchDeleteResult.Item(id, null, true, "记录已不存在"));
+                successCount++;
+                continue;
+            }
+            try {
+                delete(id);
+                items.add(new ReleaseApplicationBatchDeleteResult.Item(id, application.getVersionNo(), true, "已删除"));
+                successCount++;
+            } catch (RuntimeException exception) {
+                // 单条失败保留完整堆栈便于定位,并把原因回传页面,不中断后续记录
+                LOGGER.warn("批量删除发布记录失败 releaseApplicationId={} versionNo={} message={}",
+                        id, application.getVersionNo(), exception.getMessage(), exception);
+                items.add(new ReleaseApplicationBatchDeleteResult.Item(id, application.getVersionNo(), false, exception.getMessage()));
+                failedCount++;
+            }
+        }
+        LOGGER.info("批量删除发布记录完成 total={} successCount={} failedCount={}",
+                distinctIds.size(), successCount, failedCount);
+        return new ReleaseApplicationBatchDeleteResult(distinctIds.size(), successCount, failedCount, items);
     }
 
     /**

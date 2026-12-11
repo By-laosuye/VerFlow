@@ -9,6 +9,8 @@ import com.laosuye.verflow.modules.release.dto.ReleaseAiDiagnosisResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseExecutionResponse;
 import com.laosuye.verflow.modules.build.dto.BuildTaskLogResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationCreateRequest;
+import com.laosuye.verflow.modules.release.dto.ReleaseApplicationBatchDeleteRequest;
+import com.laosuye.verflow.modules.release.dto.ReleaseApplicationBatchDeleteResult;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseCurrentVersionResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationUpdateRequest;
@@ -207,6 +209,19 @@ public class ReleaseApplicationController {
     public ApiResponse<Void> delete(@PathVariable Long id) {
         releaseApplicationService.delete(id);
         return ApiResponse.success(null);
+    }
+
+    /**
+     * 批量删除发布记录。
+     * 逐条复用单条删除逻辑,单条失败不影响其余记录,结果按记录逐条返回。
+     * 使用 POST 而非带请求体的 DELETE,与其余批量接口保持一致,避免部分代理丢弃 DELETE 请求体。
+     */
+    @PostMapping("/batch-delete")
+    @OperationLog(module = "发布管理", type = OperationType.DELETE, desc = "批量删除发布记录",
+            targetType = "ReleaseApplication")
+    public ApiResponse<ReleaseApplicationBatchDeleteResult> batchDelete(
+            @Valid @RequestBody ReleaseApplicationBatchDeleteRequest request) {
+        return ApiResponse.success(releaseApplicationService.deleteBatch(request.ids()));
     }
 
     /**

@@ -350,6 +350,31 @@ export async function deleteReleaseApplication(id: number): Promise<void> {
   await http.delete<ApiResponse<null>>(`/release-applications/${id}`)
 }
 
+/** 批量删除单条明细:失败项带上原因,供页面提示用户重试。 */
+export interface ReleaseBatchDeleteItem {
+  id: number
+  versionNo: string | null
+  success: boolean
+  message: string
+}
+
+/** 批量删除结果汇总。 */
+export interface ReleaseBatchDeleteResult {
+  total: number
+  successCount: number
+  failedCount: number
+  items: ReleaseBatchDeleteItem[]
+}
+
+/**
+ * 批量删除发布记录。
+ * 后端逐条复用单条删除逻辑,单条失败不会中断其余记录,因此返回结果需要按条消费。
+ */
+export async function deleteReleaseApplications(ids: number[]): Promise<ReleaseBatchDeleteResult> {
+  const response = await http.post<ApiResponse<ReleaseBatchDeleteResult>>('/release-applications/batch-delete', { ids })
+  return response.data.data
+}
+
 /** 发布执行日志全文。 */
 export interface ReleaseLogContent {
   executionNo: string | null
