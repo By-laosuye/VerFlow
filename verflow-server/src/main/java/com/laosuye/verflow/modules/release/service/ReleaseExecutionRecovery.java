@@ -3,6 +3,9 @@ package com.laosuye.verflow.modules.release.service;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.laosuye.verflow.common.enums.OperationType;
 import com.laosuye.verflow.modules.build.service.BuildWorkspaceService;
+import com.laosuye.verflow.modules.message.dto.MessageCommand;
+import com.laosuye.verflow.modules.message.enums.MessageType;
+import com.laosuye.verflow.modules.message.service.MessageDispatcher;
 import com.laosuye.verflow.modules.release.entity.ReleaseApplication;
 import com.laosuye.verflow.modules.release.entity.ReleaseApplicationHost;
 import com.laosuye.verflow.modules.release.enums.ReleaseStatus;
@@ -55,6 +58,9 @@ public class ReleaseExecutionRecovery implements ApplicationRunner {
     /** 操作日志服务,记录服务重启导致的发布中断收敛。 */
     @Autowired
     private OperationLogService operationLogService;
+    /** 消息分发器,任务中断收敛后推送站内消息。 */
+    @Autowired
+    private MessageDispatcher messageDispatcher;
 
     /**
      * 启动时收敛残留执行记录。
@@ -117,6 +123,48 @@ public class ReleaseExecutionRecovery implements ApplicationRunner {
                     "执行编号=" + application.getExecutionNo() + "，原因=" + RECOVERY_REASON);
         } catch (Exception exception) {
             LOGGER.warn("记录发布恢复操作日志失败 releaseApplicationId={}", application.getId(), exception);
+        }
+        publishRecoveryMessage(application, hosts, update.getDurationSeconds());
+    }
+
+    /**
+     * 投递任务中断收敛消息。这是最容易「事后才发现」的场景，因此即使收敛本身已经成功，
+     * 也要主动告知记录创建人与管理员；幂等键带最终状态，多次重启重复收敛也只留一条。
+     *
+     * @param application 残留的发布申请
+     * @param hosts 收敛前的主机快照，用于统计失败台数与定位首台中断主机
+     * @param durationSeconds 从发起到收敛的时长，单位秒
+     */
+    private void publishRecoveryMessage(ReleaseApplication application, List<ReleaseApplicationHost> hosts,
+            Integer durationSeconds) {
+        try {
+            Long failureHostId = hosts.stream()
+                    .filter(host -> ReleaseStatus.RUNNING.getValue().equals(host.getStatus()))
+                    .map(ReleaseApplicationHost::getHostId)
+                    .findFirst()
+                    .orElse(null);
+            int failedCount = (int) hosts.stream()
+                    .filter(host -> ReleaseStatus.RUNNING.getValue().equals(host.getStatus()))
+                    .count();
+            messageDispatcher.publishAfterCommit(MessageCommand.builder()
+                    .type(MessageType.TASK_RECOVERED)
+                    .dedupKey(MessageType.TASK_RECOVERED.getDedupPrefix() + ":" + application.getExecutionNo()
+                            + ":" + ReleaseStatus.FAILED.getValue())
+                    .businessId(application.getId())
+                    .businessNo(application.getExecutionNo())
+                    .creatorUserId(application.getCreateUserId())
+                    .applicationId(application.getApplicationId())
+                    .applicationName(application.getApplicationName())
+                    .environmentName(application.getEnvironmentName())
+                    .versionNo(application.getVersionNo())
+                    .durationSeconds(durationSeconds)
+                    .totalCount(hosts.size())
+                    .failedCount(failedCount)
+                    .failureHostId(failureHostId)
+                    .failureSummary(RECOVERY_REASON)
+                    .build());
+        } catch (Exception exception) {
+            LOGGER.warn("投递发布恢复消息失败 releaseApplicationId={}", application.getId(), exception);
         }
     }
 

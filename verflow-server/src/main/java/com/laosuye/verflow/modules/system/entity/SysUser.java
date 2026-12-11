@@ -27,6 +27,10 @@ public class SysUser extends BaseModel {
     @TableField("display_name")
     private String displayName;
 
+    /** 角色编码，当前仅用于识别管理员（ADMIN），供消息中心兜底接收人使用。 */
+    @TableField("role_code")
+    private String roleCode;
+
     /** 账号状态：1-启用，0-禁用。 */
     @TableField("status")
     private Integer status;

@@ -11,7 +11,10 @@ import org.springframework.scheduling.annotation.EnableAsync;
  * @author laosuye
  */
 @EnableAsync
-@MapperScan("com.laosuye.verflow.modules")
+// 只扫描各业务模块下 mapper 子包中的接口。不能放宽到 com.laosuye.verflow.modules，
+// 否则业务接口（如 NotifyChannel）会被 MyBatis 注册成 Mapper 代理，
+// 按接口类型注入时会拿到代理对象，调用任意方法即抛 BindingException。
+@MapperScan("com.laosuye.verflow.modules.**.mapper")
 @SpringBootApplication
 public class VerFlowApplication {
 

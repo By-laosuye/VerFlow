@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 作者:laosuye;用途:消息接收关系批量幂等写入与批量置已读。 -->
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.laosuye.verflow.modules.message.mapper.SysMessageReceiverMapper">
+
+    <!-- 批量写入接收关系。
+         依赖唯一索引 uk_message_receiver(message_id, receiver_user_id) 实现幂等:
+         同一消息同一接收人重复投递时不做任何改动,既不会重复计数,也不会把已读改回未读。
+         审计字段交由表默认值填充,避免批量插入时逐条计算。 -->
+    <insert id="insertBatchIgnoreDuplicate">
+        INSERT INTO sys_message_receiver (message_id, receiver_user_id, receiver_name, read_flag)
+        VALUES
+        <foreach collection="receivers" item="item" separator=",">
+            (#{item.messageId}, #{item.receiverUserId}, #{item.receiverName}, 0)
+        </foreach>
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+
+    <!-- 批量置已读。
+         接收关系表本身没有事件类型与等级,筛选条件必须联表到消息主体;
+         只更新未读记录,已读记录的 read_time 不会被二次改写,保证"首次已读时间"语义不变。 -->
+    <update id="markReadAll">
+        UPDATE sys_message_receiver r
+        INNER JOIN sys_message m ON m.id = r.message_id AND m.delete_flag = 0
+        SET r.read_flag = 1,
+            r.read_time = NOW(),
+            r.update_time = NOW(),
+            r.update_user_id = #{receiverUserId}
+        WHERE r.receiver_user_id = #{receiverUserId}
+          AND r.read_flag = 0
+          AND r.delete_flag = 0
+        <if test="messageType != null and messageType != ''">
+            AND m.message_type = #{messageType}
+        </if>
+        <if test="level != null and level != ''">
+            AND m.event_level = #{level}
+        </if>
+    </update>
+</mapper>

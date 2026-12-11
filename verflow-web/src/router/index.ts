@@ -21,6 +21,7 @@ import ReleaseApplicationFormView from '@/views/release/ReleaseApplicationFormVi
 import ReleaseExecutionView from '@/views/release/ReleaseExecutionView.vue'
 import UserManagementView from '@/views/system/UserManagementView.vue'
 import OperationLogView from '@/views/system/OperationLogView.vue'
+import MessageCenterView from '@/views/message/MessageCenterView.vue'
 import LoginView from '@/views/login/LoginView.vue'
 
 /**
@@ -54,6 +55,15 @@ const routes: RouteRecordRaw[] = [
         meta: {
           title: '首页看板',
           breadcrumb: { title: '首页看板' },
+        },
+      },
+      {
+        path: 'messages',
+        name: 'message-center',
+        component: MessageCenterView,
+        meta: {
+          title: '消息中心',
+          breadcrumb: { title: '消息中心' },
         },
       },
       {

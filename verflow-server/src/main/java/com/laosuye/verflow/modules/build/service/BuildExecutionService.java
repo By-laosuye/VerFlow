@@ -7,6 +7,9 @@ import com.laosuye.verflow.modules.build.entity.BuildTask;
 import com.laosuye.verflow.modules.build.mapper.BuildTaskMapper;
 import com.laosuye.verflow.modules.delivery.entity.GitCredential;
 import com.laosuye.verflow.modules.delivery.service.GitCredentialService;
+import com.laosuye.verflow.modules.message.dto.MessageCommand;
+import com.laosuye.verflow.modules.message.enums.MessageType;
+import com.laosuye.verflow.modules.message.service.MessageDispatcher;
 import jakarta.annotation.Resource;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -41,6 +44,8 @@ public class BuildExecutionService {
     @Autowired private BuildConcurrencyService buildConcurrencyService;
     @Autowired private GitCredentialService gitCredentialService;
     @Autowired private ThreadPoolTaskExecutor verflowTaskExecutor;
+    /** 消息分发器，打包终态写入数据库后推送站内消息。 */
+    @Autowired private MessageDispatcher messageDispatcher;
 
     /** 提交异步执行任务，HTTP 请求线程不承担构建工作。 */
     public void submit(Long taskId) { verflowTaskExecutor.execute(() -> execute(taskId)); }
@@ -240,7 +245,39 @@ public class BuildExecutionService {
     }
     private void copyOutput(Process process, Path logFile) { try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) buildLogService.append(logFile, line); } catch (IOException exception) { LOGGER.warn("读取构建进程输出失败", exception); } }
     private void stopProcess(Process process) { process.descendants().forEach(ProcessHandle::destroyForcibly); process.destroyForcibly(); }
-    private void finish(BuildTask task, String status, String reason) { task.setStatus(status); task.setFailureReason(reason); task.setEndTime(LocalDateTime.now()); task.setDurationSeconds(task.getStartTime() == null ? null : (int) ChronoUnit.SECONDS.between(task.getStartTime(), task.getEndTime())); buildTaskMapper.updateById(task); }
+    private void finish(BuildTask task, String status, String reason) { task.setStatus(status); task.setFailureReason(reason); task.setEndTime(LocalDateTime.now()); task.setDurationSeconds(task.getStartTime() == null ? null : (int) ChronoUnit.SECONDS.between(task.getStartTime(), task.getEndTime())); buildTaskMapper.updateById(task); publishBuildMessage(task, status); }
+
+    /**
+     * 投递打包终态的站内消息。成功与失败（含超时）各发一条，取消不发，避免产生没有处理价值的噪音。
+     * 幂等键为 build:{任务号}:{状态}，收敛重试或多实例重复执行都只留一条；
+     * 消息投递失败只记 WARN，不影响已经写入的任务终态。
+     */
+    private void publishBuildMessage(BuildTask task, String status) {
+        MessageType type;
+        if ("成功".equals(status)) {
+            type = MessageType.BUILD_SUCCESS;
+        } else if ("失败".equals(status) || "超时".equals(status)) {
+            type = MessageType.BUILD_FAILED;
+        } else {
+            return;
+        }
+        try {
+            messageDispatcher.publishAfterCommit(MessageCommand.builder()
+                    .type(type)
+                    .dedupKey(type.getDedupPrefix() + ":" + task.getTaskNo() + ":" + status)
+                    .businessId(task.getApplicationId())
+                    .businessNo(task.getTaskNo())
+                    .creatorUserId(task.getCreateUserId())
+                    .applicationId(task.getApplicationId())
+                    .applicationName(task.getApplicationName())
+                    .environmentName(task.getEnvironmentName())
+                    .durationSeconds(task.getDurationSeconds())
+                    .failureSummary(task.getFailureReason())
+                    .build());
+        } catch (Exception exception) {
+            LOGGER.warn("投递打包终态消息失败 taskNo={} status={}", task.getTaskNo(), status, exception);
+        }
+    }
     private void fail(BuildTask task, String reason) { finish(task, "失败", reason); }
     private void appendSafely(BuildWorkspaceService.TaskWorkspace workspace, String content) { if (workspace != null) try { buildLogService.append(workspace.logFile(), content); } catch (IOException ignored) { LOGGER.warn("写入构建日志失败"); } }
     private String conciseReason(Exception exception) { String message = exception.getMessage(); return message == null || message.isBlank() ? "构建执行异常，请查看日志" : message.substring(0, Math.min(500, message.length())); }

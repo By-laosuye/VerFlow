@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Bell, Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { watch } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import TagView from '@/components/TagView.vue'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { useMessageStore } from '@/stores/message'
 import { getTagKey, useTagViewStore } from '@/stores/tagView'
 
 /**
@@ -21,6 +22,31 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const breadcrumbStore = useBreadcrumbStore()
 const tagStore = useTagViewStore()
+const messageStore = useMessageStore()
+
+/** 未读数轮询间隔：一分钟足以发现新消息，也不给后端带来额外压力。 */
+const UNREAD_POLL_INTERVAL = 60_000
+let unreadTimer: number | undefined
+
+/** 切回标签页时立即刷新一次未读数，避免红点停留旧值。 */
+function refreshUnreadWhenVisible(): void {
+  if (document.visibilityState === 'visible') {
+    void messageStore.refreshUnreadCount()
+  }
+}
+
+onMounted(() => {
+  void messageStore.refreshUnreadCount()
+  unreadTimer = window.setInterval(() => {
+    void messageStore.refreshUnreadCount()
+  }, UNREAD_POLL_INTERVAL)
+  document.addEventListener('visibilitychange', refreshUnreadWhenVisible)
+})
+
+onBeforeUnmount(() => {
+  if (unreadTimer) window.clearInterval(unreadTimer)
+  document.removeEventListener('visibilitychange', refreshUnreadWhenVisible)
+})
 
 // 路由变化时登记标签页，首页在组件内部固定置顶。
 watch(
@@ -40,11 +66,17 @@ function routedComponentKey(): string {
   return version > 0 ? `${baseKey}__v${version}` : baseKey
 }
 
+/** 打开消息中心。已在该页时路由会把重复跳转判为重复导航并忽略，这里统一吞掉不抛错误。 */
+function goMessageCenter(): void {
+  void router.push({ name: 'message-center' }).catch(() => undefined)
+}
+
 /** 销毁服务端登录态后返回登录页，先清理当前用户的导航痕迹。 */
 async function logout(): Promise<void> {
   try {
     breadcrumbStore.clearAll()
     tagStore.clearAll()
+    messageStore.reset()
     await authStore.logout()
     await router.replace({ name: 'login' })
   } catch {
@@ -71,6 +103,10 @@ async function logout(): Promise<void> {
         <el-menu-item index="/">
           <el-icon><HomeFilled /></el-icon>
           <template #title>首页看板</template>
+        </el-menu-item>
+        <el-menu-item index="/messages">
+          <el-icon><Bell /></el-icon>
+          <template #title>消息中心</template>
         </el-menu-item>
         <el-menu-item-group title="基础配置">
           <el-menu-item index="/hosts">
@@ -144,6 +180,16 @@ async function logout(): Promise<void> {
         </el-tooltip>
         <AppBreadcrumb class="admin-breadcrumb" />
         <div class="header-spacer" />
+        <!-- 用原生 button 承载点击：el-tooltip 会克隆子节点并转发事件，
+             再套 el-badge、el-button 时点击容易丢，原生元素最稳。 -->
+        <el-tooltip content="消息中心" placement="bottom">
+          <button type="button" class="header-bell" aria-label="消息中心" @click="goMessageCenter">
+            <el-icon :size="19"><Bell /></el-icon>
+            <span v-if="messageStore.unreadCount > 0" class="bell-badge">
+              {{ messageStore.unreadCount > 99 ? '99+' : messageStore.unreadCount }}
+            </span>
+          </button>
+        </el-tooltip>
         <el-dropdown trigger="click">
           <button class="user-trigger" type="button">
             <span class="user-avatar">{{ (authStore.displayName || '管').slice(0, 1) }}</span>
@@ -290,6 +336,51 @@ async function logout(): Promise<void> {
 
 .header-spacer {
   flex: 1;
+}
+
+/* 顶栏铃铛：原生按钮 + 自绘未读角标，悬停有反馈，不挤压右侧用户菜单。 */
+.header-bell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.header-bell:hover {
+  background: #f1f5f9;
+  color: #2563eb;
+}
+
+.header-bell:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.bell-badge {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px #ffffff;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .user-trigger {

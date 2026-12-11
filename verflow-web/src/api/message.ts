@@ -1,0 +1,128 @@
+import http, { SILENT_LOADING_HEADER } from '@/api/http'
+
+/**
+ * 站内消息中心接口封装。
+ * 消息由任务终态自动产生，前端只负责查看、置已读与删除，没有任何发送入口。
+ *
+ * @author laosuye
+ */
+
+interface ApiResponse<T> {
+  code: number
+  message: string
+  data: T
+}
+
+export interface PageResponse<T> {
+  records: T[]
+  total: number
+  pageNo: number
+  pageSize: number
+}
+
+/** 消息已读筛选：默认只看未读。 */
+export type MessageReadStatus = 'UNREAD' | 'READ' | 'ALL'
+
+/** 消息列表项，摘要最多 120 字，正文全文在详情接口返回。 */
+export interface MessageListItem {
+  id: number
+  messageType: string
+  typeLabel: string
+  level: string
+  levelLabel: string
+  title: string
+  summary: string
+  businessType: string
+  businessNo: string | null
+  linkPath: string | null
+  readFlag: number
+  readTime: string | null
+  createTime: string
+}
+
+/** 消息详情，含正文全文与业务主键。 */
+export interface MessageDetail extends Omit<MessageListItem, 'summary'> {
+  content: string
+  businessTypeLabel: string
+  businessId: number | null
+  receiverName: string | null
+}
+
+/** 单个事件类型的未读数量。 */
+export interface MessageTypeUnread {
+  messageType: string
+  typeLabel: string
+  count: number
+}
+
+/** 未读统计，total 用于顶部铃铛红点。 */
+export interface MessageUnreadCount {
+  total: number
+  byType: MessageTypeUnread[]
+}
+
+/** 消息分页查询条件。 */
+export interface MessageQuery {
+  status?: MessageReadStatus
+  messageType?: string
+  level?: string
+  keyword?: string
+  pageNo?: number
+  pageSize?: number
+}
+
+/** 分页查询当前用户的消息。 */
+export async function fetchMessages(query: MessageQuery = {}): Promise<PageResponse<MessageListItem>> {
+  const response = await http.get<ApiResponse<PageResponse<MessageListItem>>>('/messages', {
+    params: {
+      status: query.status || undefined,
+      messageType: query.messageType || undefined,
+      level: query.level || undefined,
+      keyword: query.keyword || undefined,
+      pageNo: query.pageNo ?? 1,
+      pageSize: query.pageSize ?? 20,
+    },
+  })
+  return response.data.data
+}
+
+/**
+ * 查询未读统计。
+ * 铃铛轮询必须走静默加载，否则每次轮询都会闪一次全局遮罩。
+ */
+export async function fetchUnreadCount(): Promise<MessageUnreadCount> {
+  const response = await http.get<ApiResponse<MessageUnreadCount>>('/messages/unread-count', {
+    headers: { [SILENT_LOADING_HEADER]: 'true' },
+  })
+  return response.data.data
+}
+
+/** 查询单条消息详情。 */
+export async function fetchMessageDetail(id: number): Promise<MessageDetail> {
+  const response = await http.get<ApiResponse<MessageDetail>>(`/messages/${id}`)
+  return response.data.data
+}
+
+/** 单条置为已读，接口幂等，重复调用不会改写首次已读时间。 */
+export async function markMessageRead(id: number): Promise<void> {
+  await http.post<ApiResponse<null>>(`/messages/${id}/read`)
+}
+
+/** 将未读消息批量置为已读，可按事件类型与等级限定范围。 */
+export async function markAllMessagesRead(params: {
+  messageType?: string
+  level?: string
+} = {}): Promise<{ affected: number }> {
+  const response = await http.post<ApiResponse<{ affected: number }>>('/messages/read-all', null, {
+    params: {
+      messageType: params.messageType || undefined,
+      level: params.level || undefined,
+    },
+  })
+  return response.data.data
+}
+
+/** 删除自己的这条消息，只影响本人视图。 */
+export async function deleteMessage(id: number): Promise<void> {
+  await http.delete<ApiResponse<null>>(`/messages/${id}`)
+}

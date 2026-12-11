@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -30,6 +30,7 @@ import type {
   ReleaseAiDiagnosis,
   ReleaseApplication,
   ReleaseExecution,
+  ReleaseExecutionHost,
   ReleaseExecutionLog,
   ReleaseExecutionStep,
 } from '@/api/release'
@@ -503,6 +504,8 @@ async function refresh(): Promise<boolean> {
     }
     await loadDbScriptExecutions()
     await loadLogs()
+    // 数据与 DOM 就绪后按消息跳转参数定位，仅首次生效
+    void applyFocus()
     return true
   } catch (error) {
     connectionIssue.value = true
@@ -515,6 +518,63 @@ async function refresh(): Promise<boolean> {
     loading.value = false
   }
 }
+
+/** 消息跳转定位是否已执行，避免轮询刷新反复滚动打断用户查看。 */
+let focusApplied = false
+/** 命中的失败主机主键，用于主机表格行高亮。 */
+const highlightedHostId = ref<number | null>(null)
+/** 失败原因区与数据库脚本面板的 DOM 引用，供跳转定位滚动使用。 */
+const failureBlock = ref<HTMLElement | null>(null)
+const dbScriptPanel = ref<HTMLElement | null>(null)
+
+/** 消息跳转带来的定位类型，只接受 failure 与 db 两种。 */
+const focusTarget = computed(() => {
+  const raw = route.query.focus
+  return typeof raw === 'string' ? raw : ''
+})
+
+/** 消息跳转带来的失败主机主键，非纯数字一律忽略。 */
+const focusHostId = computed(() => {
+  const raw = route.query.hostId
+  return typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : null
+})
+
+/**
+ * 按消息跳转参数定位到故障位置。
+ * 失败消息滚动到失败原因区并高亮对应主机行，脚本消息滚动到数据库脚本面板。
+ * 只执行一次：后续轮询刷新不再滚动，否则用户正在看日志时页面会被反复拉走。
+ */
+async function applyFocus(): Promise<void> {
+  if (focusApplied) return
+  const target = focusTarget.value
+  if (target !== 'failure' && target !== 'db') return
+  focusApplied = true
+  await nextTick()
+  if (target === 'failure') {
+    highlightedHostId.value = focusHostId.value
+    failureBlock.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    return
+  }
+  dbScriptPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+/** 命中消息定位的失败主机行高亮，其余行保持默认样式。 */
+function hostRowClass({ row }: { row: ReleaseExecutionHost }): string {
+  return highlightedHostId.value !== null && row.hostId === highlightedHostId.value ? 'host-row-focus' : ''
+}
+
+/**
+ * keep-alive 复用组件时，再次从消息中心跳到同一条执行记录只会改变 query，
+ * 这里重新应用定位参数，避免用户点开新消息却停在上一次的滚动位置。
+ */
+watch(
+  () => `${route.query.focus ?? ''}:${route.query.hostId ?? ''}`,
+  () => {
+    focusApplied = false
+    highlightedHostId.value = null
+    void applyFocus()
+  },
+)
 
 /** 加载本次发布触发的数据库脚本执行记录，供明细区与日志抽屉使用。 */
 async function loadDbScriptExecutions(): Promise<void> {
@@ -932,7 +992,7 @@ function backupNamedByExecutionNo(path: string): boolean {
           <div><dt>结束时间</dt><dd>{{ formatDateTime(execution.endTime) }}</dd></div>
           <div><dt>耗时</dt><dd>{{ formatDuration(execution.durationSeconds) }}</dd></div>
         </dl>
-        <div v-if="execution.failureReason || canDiagnose" class="failure-block">
+        <div v-if="execution.failureReason || canDiagnose" ref="failureBlock" class="failure-block">
           <div class="failure-reason">
             <el-icon class="failure-icon"><WarningFilled /></el-icon>
             <span class="failure-text"><strong class="failure-label">失败原因：</strong>{{ execution.failureReason }}</span>
@@ -1020,7 +1080,7 @@ function backupNamedByExecutionNo(path: string): boolean {
         </div>
       </section>
 
-      <section v-if="execution.dbScripts && execution.dbScripts.total > 0" class="execution-panel">
+      <section v-if="execution.dbScripts && execution.dbScripts.total > 0" ref="dbScriptPanel" class="execution-panel">
         <div class="panel-heading">
           <h2>数据库脚本</h2>
           <div class="status-area">
@@ -1066,7 +1126,7 @@ function backupNamedByExecutionNo(path: string): boolean {
         <div class="panel-heading">
           <h2>主机进度</h2>
         </div>
-        <el-table :data="execution.hosts" empty-text="暂无目标主机">
+        <el-table :data="execution.hosts" empty-text="暂无目标主机" :row-class-name="hostRowClass">
           <el-table-column prop="hostName" label="主机" min-width="130" />
           <el-table-column prop="hostAddress" label="地址" min-width="140" />
           <el-table-column label="状态" width="110">
@@ -1205,6 +1265,9 @@ function backupNamedByExecutionNo(path: string): boolean {
 .backup-empty { color: #a8b0bd; }
 .tooltip-note { margin-top: 4px; color: #cbd5e1; font-size: 12px; }
 .failure-block { margin-top: 16px; }
+/* 消息跳转定位的失败主机：淡红底 + 左侧红条，便于在长列表里一眼找到。 */
+:deep(.host-row-focus > td) { background: #fef2f2; }
+:deep(.host-row-focus > td:first-child) { box-shadow: inset 3px 0 0 #ef4444; }
 .failure-reason { display: flex; align-items: center; gap: 7px; margin: 0; padding: 10px 12px; border-left: 3px solid #ef4444; border-radius: 4px; background: #f8fafc; color: #334155; font-size: 13px; line-height: 1.5; }
 .failure-text { flex: 1; }
 .failure-label { color: #dc2626; font-weight: 600; }

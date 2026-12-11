@@ -12,6 +12,9 @@ import com.laosuye.verflow.modules.database.service.DbScriptExecutionService;
 import com.laosuye.verflow.modules.host.entity.Host;
 import com.laosuye.verflow.modules.host.mapper.HostMapper;
 import com.laosuye.verflow.modules.host.service.HostSecretCryptoService;
+import com.laosuye.verflow.modules.message.dto.MessageCommand;
+import com.laosuye.verflow.modules.message.enums.MessageType;
+import com.laosuye.verflow.modules.message.service.MessageDispatcher;
 import com.laosuye.verflow.modules.release.dto.ReleaseConfigSnapshot;
 import com.laosuye.verflow.modules.release.dto.ReleaseExecutionHostResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseExecutionResponse;
@@ -118,6 +121,9 @@ public class ReleaseExecutionService {
     /** 操作日志服务,记录异步发布的成功、失败、超时与取消终态。 */
     @Autowired
     private OperationLogService operationLogService;
+    /** 消息分发器,发布终态写入数据库后推送站内消息。 */
+    @Autowired
+    private MessageDispatcher messageDispatcher;
 
     /** 单次发布整体执行时限,默认 60 分钟,可在部署配置中通过属性覆盖。 */
     @Value("${verflow.release.execution-timeout-minutes:60}")
@@ -199,6 +205,8 @@ public class ReleaseExecutionService {
                     .eq(ReleaseApplication::getStatus, ReleaseStatus.WAITING.getValue()));
             if (changed == 0) throw new IllegalStateException("发布申请状态已变更，请刷新后重试");
             markUnstartedHosts(id, ReleaseStatus.CANCELLED.getValue(), "发布已取消");
+            // 待排队取消没有执行编号，消息幂等键以主键兜底；当前处于事务中，事务提交后再投递
+            publishTerminalMessage(application, 0, ReleaseStatus.CANCELLED.getValue(), null);
             LOGGER.info("取消待执行发布 releaseApplicationId={}", id);
             return;
         }
@@ -469,13 +477,59 @@ public class ReleaseExecutionService {
                     "数据库脚本步骤完成：共 " + result.total() + " 条，成功 " + result.successCount()
                             + " 条，失败 " + result.failedCount() + " 条"
                             + (result.failedCount() > 0 ? "，仍继续部署主机" : ""));
+            if (result.failedCount() > 0) {
+                publishDatabaseScriptMessage(application, result.total(), result.failedCount(),
+                        firstFailedScriptReason(result));
+            }
         } catch (Exception exception) {
             // 数据库脚本属于发布前增强步骤，异常只记录并提示，不阻断后续主机部署。
             LOGGER.warn("发布触发数据库脚本执行异常 releaseApplicationId={} reason={}", application.getId(),
                     conciseReason(exception));
             releaseLogService.append(logFile, null, ReleaseStep.DB_MIGRATION.getCode(),
                     "数据库脚本步骤异常：" + conciseReason(exception) + "，仍继续部署主机");
+            publishDatabaseScriptMessage(application, null, null, conciseReason(exception));
         }
+    }
+
+    /**
+     * 投递数据库脚本失败消息。脚本失败不阻断主机部署，但必须让人知道，
+     * 因此与发布终态消息分开投递；幂等键为 db:{执行编号}，同一执行只留一条。
+     *
+     * @param application 发布申请快照
+     * @param totalCount 本次应执行脚本条数，整体异常时为空
+     * @param failedCount 失败脚本条数，整体异常时为空
+     * @param summary 失败摘要，未脱敏，由消息渲染器统一脱敏截断
+     */
+    private void publishDatabaseScriptMessage(ReleaseApplication application, Integer totalCount, Integer failedCount,
+            String summary) {
+        try {
+            messageDispatcher.publishAfterCommit(MessageCommand.builder()
+                    .type(MessageType.DB_SCRIPT_FAILED)
+                    .dedupKey(MessageType.DB_SCRIPT_FAILED.getDedupPrefix() + ":" + application.getExecutionNo())
+                    .businessId(application.getId())
+                    .businessNo(application.getExecutionNo())
+                    .creatorUserId(application.getCreateUserId())
+                    .applicationId(application.getApplicationId())
+                    .applicationName(application.getApplicationName())
+                    .environmentName(application.getEnvironmentName())
+                    .versionNo(application.getVersionNo())
+                    .totalCount(totalCount)
+                    .failedCount(failedCount)
+                    .failureSummary(summary)
+                    .build());
+        } catch (Exception exception) {
+            LOGGER.warn("投递数据库脚本失败消息失败 releaseApplicationId={}", application.getId(), exception);
+        }
+    }
+
+    /** 取第一条失败脚本的原因作为消息摘要，全部缺失时给出可读的兜底文案。 */
+    private String firstFailedScriptReason(DbScriptReleaseResult result) {
+        return result.items().stream()
+                .filter(item -> "失败".equals(item.status()))
+                .map(DbScriptReleaseResult.Item::resultMessage)
+                .filter(message -> message != null && !message.isBlank())
+                .findFirst()
+                .orElse("存在 " + result.failedCount() + " 条脚本执行失败");
     }
 
     /**
@@ -606,6 +660,7 @@ public class ReleaseExecutionService {
                 update.setCurrentStep(ReleaseStep.FINISH.getCode());
             }
             releaseApplicationMapper.updateById(update);
+            publishTerminalMessage(latest, update.getDurationSeconds(), status, failureReason);
         } catch (RuntimeException exception) {
             LOGGER.error("写入发布终态失败，记录将停留在执行中，等待启动恢复收敛 releaseApplicationId={} status={}",
                     application.getId(), status, exception);
@@ -645,6 +700,75 @@ public class ReleaseExecutionService {
         } catch (Exception exception) {
             LOGGER.warn("记录发布终态操作日志失败 releaseApplicationId={}", application.getId(), exception);
         }
+    }
+
+    /**
+     * 投递发布终态的站内消息。
+     * 一次发布只发一条终态消息,不按主机或步骤拆分;失败类消息带上首台失败主机主键,
+     * 前端据此从消息直达执行页的失败位置。消息投递失败只记 WARN,不影响已经写入的终态。
+     *
+     * @param application 发布申请快照
+     * @param durationSeconds 执行耗时,单位秒
+     * @param status 最终状态
+     * @param failureReason 失败原因,未脱敏,由消息渲染器统一脱敏截断
+     */
+    private void publishTerminalMessage(ReleaseApplication application, Integer durationSeconds, String status,
+            String failureReason) {
+        MessageType type;
+        if (ReleaseStatus.SUCCESS.getValue().equals(status)) {
+            type = MessageType.RELEASE_SUCCESS;
+        } else if (ReleaseStatus.FAILED.getValue().equals(status)) {
+            type = MessageType.RELEASE_FAILED;
+        } else if (ReleaseStatus.TIMEOUT.getValue().equals(status)) {
+            type = MessageType.RELEASE_TIMEOUT;
+        } else if (ReleaseStatus.CANCELLED.getValue().equals(status)) {
+            type = MessageType.RELEASE_CANCELLED;
+        } else {
+            return;
+        }
+        try {
+            List<ReleaseApplicationHost> hosts = loadHosts(application.getId());
+            int failedCount = (int) hosts.stream()
+                    .filter(host -> HOST_FAILURE_STATUSES.contains(host.getStatus()))
+                    .count();
+            messageDispatcher.publishAfterCommit(MessageCommand.builder()
+                    .type(type)
+                    .dedupKey(buildDedupKey(type, application.getExecutionNo(), application.getId(), status))
+                    .businessId(application.getId())
+                    .businessNo(application.getExecutionNo())
+                    .creatorUserId(application.getCreateUserId())
+                    .applicationId(application.getApplicationId())
+                    .applicationName(application.getApplicationName())
+                    .environmentName(application.getEnvironmentName())
+                    .versionNo(application.getVersionNo())
+                    .durationSeconds(durationSeconds)
+                    .totalCount(hosts.size())
+                    .failedCount(failedCount)
+                    .failureHostId(firstFailureHostId(hosts))
+                    .failureSummary(failureReason)
+                    .build());
+        } catch (Exception exception) {
+            LOGGER.warn("投递发布终态消息失败 releaseApplicationId={} status={}", application.getId(), status,
+                    exception);
+        }
+    }
+
+    /** 取第一台失败主机的物理主机主键,与执行页主机列表的 hostId 一致,用于跳转后高亮该行。 */
+    private Long firstFailureHostId(List<ReleaseApplicationHost> hosts) {
+        return hosts.stream()
+                .filter(host -> HOST_FAILURE_STATUSES.contains(host.getStatus()))
+                .map(ReleaseApplicationHost::getHostId)
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * 拼装消息幂等键。正常以执行编号定位一次发布;待排队即取消的记录没有执行编号,
+     * 退化为主键,保证同一记录的重复取消仍然只留一条消息。
+     */
+    private String buildDedupKey(MessageType type, String executionNo, Long businessId, String status) {
+        String businessKey = executionNo == null || executionNo.isBlank() ? "id-" + businessId : executionNo;
+        return type.getDedupPrefix() + ":" + businessKey + ":" + status;
     }
 
     /**

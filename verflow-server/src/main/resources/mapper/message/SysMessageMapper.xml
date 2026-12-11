@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- 作者:laosuye;用途:站内消息列表联表分页与按类型统计未读数量。 -->
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.laosuye.verflow.modules.message.mapper.SysMessageMapper">
+
+    <!-- 按接收人分页查询消息列表。
+         已读状态挂在接收关系上,因此必须以接收关系为主表;
+         正文只取前 120 字作为摘要,避免列表接口一次传输大量文本。
+         删除的消息主体不再出现在任何人的列表里,但接收关系本身保留,便于排查投递记录。 -->
+    <select id="selectPageByReceiver" resultType="com.laosuye.verflow.modules.message.dto.MessageListRow">
+        SELECT
+            m.id AS id,
+            m.message_type AS messageType,
+            m.event_level AS level,
+            m.title AS title,
+            LEFT(m.content, 120) AS summary,
+            m.business_type AS businessType,
+            m.business_no AS businessNo,
+            m.link_path AS linkPath,
+            r.read_flag AS readFlag,
+            r.read_time AS readTime,
+            m.create_time AS createTime
+        FROM sys_message_receiver r
+        INNER JOIN sys_message m ON m.id = r.message_id AND m.delete_flag = 0
+        WHERE r.receiver_user_id = #{query.receiverUserId}
+          AND r.delete_flag = 0
+        <if test="query.readFlag != null">
+            AND r.read_flag = #{query.readFlag}
+        </if>
+        <if test="query.messageType != null and query.messageType != ''">
+            AND m.message_type = #{query.messageType}
+        </if>
+        <if test="query.level != null and query.level != ''">
+            AND m.event_level = #{query.level}
+        </if>
+        <if test="query.keyword != null and query.keyword != ''">
+            AND (m.title LIKE CONCAT('%', #{query.keyword}, '%')
+                 OR m.business_no LIKE CONCAT('%', #{query.keyword}, '%'))
+        </if>
+        ORDER BY m.create_time DESC, m.id DESC
+    </select>
+
+    <!-- 统计指定接收人各事件类型的未读数量。
+         与列表共用 idx_receiver_unread 索引,团队规模下直接走索引 count,不做缓存。 -->
+    <select id="countUnreadByType" resultType="com.laosuye.verflow.modules.message.dto.MessageTypeCountRow">
+        SELECT
+            m.message_type AS messageType,
+            COUNT(1) AS messageCount
+        FROM sys_message_receiver r
+        INNER JOIN sys_message m ON m.id = r.message_id AND m.delete_flag = 0
+        WHERE r.receiver_user_id = #{receiverUserId}
+          AND r.read_flag = 0
+          AND r.delete_flag = 0
+        GROUP BY m.message_type
+    </select>
+</mapper>
