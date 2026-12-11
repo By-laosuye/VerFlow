@@ -5,6 +5,7 @@ import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import TagView from '@/components/TagView.vue'
+import { useMessageNotifier } from '@/composables/useMessageNotifier'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
@@ -24,28 +25,36 @@ const breadcrumbStore = useBreadcrumbStore()
 const tagStore = useTagViewStore()
 const messageStore = useMessageStore()
 
-/** 未读数轮询间隔：一分钟足以发现新消息，也不给后端带来额外压力。 */
-const UNREAD_POLL_INTERVAL = 60_000
-let unreadTimer: number | undefined
+/** 消息轮询间隔：半分钟足以在后端产生终态后及时提醒，也不给后端带来明显压力。 */
+const MESSAGE_POLL_INTERVAL = 30_000
+let messageTimer: number | undefined
 
-/** 切回标签页时立即刷新一次未读数，避免红点停留旧值。 */
-function refreshUnreadWhenVisible(): void {
+const { notifyNewMessages } = useMessageNotifier()
+
+/** 拉取一次新消息：同步红点，并把新增消息交给提醒模块在右下角弹窗。 */
+async function pollMessages(): Promise<void> {
+  const fresh = await messageStore.pollNewMessages()
+  notifyNewMessages(fresh)
+}
+
+/** 切回标签页时立即拉一次，既避免红点停留旧值，也把隐藏期间积压的提醒补发出来。 */
+function handleVisibilityChange(): void {
   if (document.visibilityState === 'visible') {
-    void messageStore.refreshUnreadCount()
+    void pollMessages()
   }
 }
 
 onMounted(() => {
-  void messageStore.refreshUnreadCount()
-  unreadTimer = window.setInterval(() => {
-    void messageStore.refreshUnreadCount()
-  }, UNREAD_POLL_INTERVAL)
-  document.addEventListener('visibilitychange', refreshUnreadWhenVisible)
+  void pollMessages()
+  messageTimer = window.setInterval(() => {
+    void pollMessages()
+  }, MESSAGE_POLL_INTERVAL)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onBeforeUnmount(() => {
-  if (unreadTimer) window.clearInterval(unreadTimer)
-  document.removeEventListener('visibilitychange', refreshUnreadWhenVisible)
+  if (messageTimer) window.clearInterval(messageTimer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
 // 路由变化时登记标签页，首页在组件内部固定置顶。

@@ -97,6 +97,23 @@ export async function fetchUnreadCount(): Promise<MessageUnreadCount> {
   return response.data.data
 }
 
+/**
+ * 拉取最新的未读消息，供顶栏轮询与右下角弹窗提醒使用。
+ *
+ * 与未读统计接口相比多带了标题、等级与跳转地址，而 PageResponse.total 同样等于未读总数，
+ * 因此一次请求就能同时更新红点与弹窗内容，不必再多调一次统计接口。
+ * 该请求属于后台轮询，必须静默，否则每半分钟会闪一次全屏遮罩。
+ *
+ * @param limit 最多返回几条最新未读；默认 10 条，足以覆盖一次轮询内的突发消息，也便于弹窗统计条数
+ */
+export async function fetchUnreadPreview(limit = 10): Promise<PageResponse<MessageListItem>> {
+  const response = await http.get<ApiResponse<PageResponse<MessageListItem>>>('/messages', {
+    params: { status: 'UNREAD', pageNo: 1, pageSize: limit },
+    headers: { [SILENT_LOADING_HEADER]: 'true' },
+  })
+  return response.data.data
+}
+
 /** 查询单条消息详情。 */
 export async function fetchMessageDetail(id: number): Promise<MessageDetail> {
   const response = await http.get<ApiResponse<MessageDetail>>(`/messages/${id}`)

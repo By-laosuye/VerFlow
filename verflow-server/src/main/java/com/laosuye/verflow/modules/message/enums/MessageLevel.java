@@ -8,8 +8,8 @@ package com.laosuye.verflow.modules.message.enums;
  */
 public enum MessageLevel {
 
-    /** 普通提示，例如发布成功、打包成功。 */
-    INFO("普通"),
+    /** 提示类，例如发布成功、打包成功、发布已取消，只告知结果、不要求处理。 */
+    INFO("提示"),
     /** 警告，用于不阻断流程但需要人工确认的结果。 */
     WARN("警告"),
     /** 错误，需要立即处理。 */
