@@ -23,7 +23,13 @@ public enum MessageType {
     /** 发布过程中的数据库脚本执行失败，不阻断主机部署但必须让人知道。 */
     DB_SCRIPT_FAILED("数据库脚本执行失败", MessageLevel.ERROR, MessageBusinessType.DB_SCRIPT, "db", true),
     /** 服务重启后残留任务被收敛为失败。 */
-    TASK_RECOVERED("任务中断已收敛", MessageLevel.ERROR, MessageBusinessType.RELEASE_APPLICATION, "recover", true);
+    TASK_RECOVERED("任务中断已收敛", MessageLevel.ERROR, MessageBusinessType.RELEASE_APPLICATION, "recover", true),
+    /** 定时任务执行成功,通知创建人。 */
+    SCHEDULE_SUCCESS("定时任务成功", MessageLevel.INFO, MessageBusinessType.SCHEDULED_TASK, "schedule", false),
+    /** 定时任务可重试失败,通知创建人当前重试进度。 */
+    SCHEDULE_RETRY("定时任务重试", MessageLevel.WARN, MessageBusinessType.SCHEDULED_TASK, "schedule", false),
+    /** 定时任务执行失败,需通知创建人处理。 */
+    SCHEDULE_FAILED("定时任务失败", MessageLevel.ERROR, MessageBusinessType.SCHEDULED_TASK, "schedule", true);
 
     /** 类型中文名称，列表与详情直接展示。 */
     private final String label;

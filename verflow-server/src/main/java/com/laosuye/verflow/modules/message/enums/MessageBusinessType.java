@@ -14,7 +14,9 @@ public enum MessageBusinessType {
     BUILD_TASK("打包任务"),
     /** 数据库脚本执行记录。 */
     DB_SCRIPT("数据库脚本"),
-    /** 平台自身事件，没有具体业务对象。 */
+    /** 定时任务,链接定位到定时任务列表。 */
+    SCHEDULED_TASK("定时任务"),
+    /** 平台自身事件,没有具体业务对象。 */
     SYSTEM("系统");
 
     /** 类型中文名称。 */

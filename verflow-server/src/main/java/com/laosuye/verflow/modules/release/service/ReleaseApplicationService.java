@@ -329,6 +329,29 @@ public class ReleaseApplicationService {
     }
 
     /**
+     * 定时发布场景的创建前置校验:复用新建发布申请的全部规则,但只校验、不落库。
+     * 到期触发时仍由 create 再次校验,避免配置在创建之后被改动导致规则失效。
+     *
+     * @param request 与到期触发时使用的申请请求结构一致
+     */
+    public void validateForSchedule(ReleaseApplicationCreateRequest request) {
+        PackageSourceType sourceType = PackageSourceType.fromCode(request.packageSourceType());
+        if (PackageSourceType.ONLINE_BUILD != sourceType) {
+            throw new IllegalArgumentException("定时发布仅支持在线打包来源");
+        }
+        DeploymentConfigResponse config = deploymentConfigService.get(request.deploymentConfigId());
+        if (!Integer.valueOf(1).equals(config.status())) {
+            throw new IllegalArgumentException("发布配置已停用,不能创建定时发布任务");
+        }
+        Environment environment = environmentService.getRequiredEnvironment(config.environmentId());
+        if (!Integer.valueOf(1).equals(environment.getStatus())) {
+            throw new IllegalArgumentException("目标环境已停用,不能创建定时发布任务");
+        }
+        validateSelectedHosts(config, request.hostIds());
+        resolveOnlineBuildSnapshot(request, config);
+    }
+
+    /**
      * 修改尚未执行的发布申请:可调整发布范围、说明文本与发布包;发布配置仍使用申请已固化的快照。
      * 发布包字段不传时沿用原包,传入新来源时按新建申请相同的校验规则重新固化包快照。
      * 已开始执行或已终态的记录不可修改,避免执行中读到被改动的范围或包。

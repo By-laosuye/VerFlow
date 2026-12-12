@@ -19,6 +19,9 @@ import DeploymentConfigFormView from '@/views/deployment/DeploymentConfigFormVie
 import ReleaseApplicationView from '@/views/release/ReleaseApplicationView.vue'
 import ReleaseApplicationFormView from '@/views/release/ReleaseApplicationFormView.vue'
 import ReleaseExecutionView from '@/views/release/ReleaseExecutionView.vue'
+import ScheduledTaskView from '@/views/scheduler/ScheduledTaskView.vue'
+import ScheduledTaskFormView from '@/views/scheduler/ScheduledTaskFormView.vue'
+import ScheduledTaskDetailView from '@/views/scheduler/ScheduledTaskDetailView.vue'
 import UserManagementView from '@/views/system/UserManagementView.vue'
 import OperationLogView from '@/views/system/OperationLogView.vue'
 import MessageCenterView from '@/views/message/MessageCenterView.vue'
@@ -178,6 +181,58 @@ const routes: RouteRecordRaw[] = [
         meta: {
           title: '发布申请',
           breadcrumb: { title: '发布申请', group: '交付管理' },
+        },
+      },
+      {
+        path: 'scheduled-tasks',
+        name: 'scheduled-task-management',
+        component: ScheduledTaskView,
+        meta: {
+          title: '定时任务',
+          breadcrumb: { title: '定时任务', group: '交付管理' },
+        },
+      },
+      {
+        path: 'scheduled-tasks/:id/edit',
+        name: 'scheduled-task-edit',
+        component: ScheduledTaskFormView,
+        meta: {
+          title: '修改定时任务',
+          breadcrumb: {
+            title: '修改定时任务',
+            group: '交付管理',
+            parent: 'scheduled-task-management',
+            dynamic: 'taskNo',
+            fallbackTitle: '定时任务详情',
+          },
+        },
+      },
+      {
+        path: 'scheduled-tasks/new',
+        name: 'scheduled-task-create',
+        component: ScheduledTaskFormView,
+        meta: {
+          title: '新建定时任务',
+          breadcrumb: {
+            title: '新建定时任务',
+            group: '交付管理',
+            parent: 'scheduled-task-management',
+          },
+        },
+      },
+      {
+        path: 'scheduled-tasks/:id',
+        name: 'scheduled-task-detail',
+        component: ScheduledTaskDetailView,
+        meta: {
+          title: '定时任务详情',
+          breadcrumb: {
+            title: '定时任务详情',
+            group: '交付管理',
+            parent: 'scheduled-task-management',
+            dynamic: 'taskNo',
+            fallbackTitle: '定时任务详情',
+          },
         },
       },
       {

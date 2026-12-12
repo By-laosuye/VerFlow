@@ -29,7 +29,8 @@ public class MessageTemplateRenderer {
     private static final int MAX_SUMMARY_LENGTH = 200;
 
     /** 允许的站内跳转路径前缀。 */
-    private static final Set<String> ALLOWED_PATH_PREFIXES = Set.of("/release-applications/", "/build-configs");
+    private static final Set<String> ALLOWED_PATH_PREFIXES = Set.of("/release-applications/", "/build-configs",
+            "/scheduled-tasks");
     /** 允许保留的查询参数键。 */
     private static final Set<String> ALLOWED_QUERY_KEYS = Set.of("focus", "hostId", "taskNo");
     /** 允许的定位类型。 */
@@ -62,8 +63,9 @@ public class MessageTemplateRenderer {
             appendLine(builder, "版本", command.versionNo());
         }
         if (hasText(command.businessNo())) {
-            appendLine(builder, command.businessType() == MessageBusinessType.BUILD_TASK ? "打包任务" : "执行编号",
-                    command.businessNo());
+            String codeLabel = command.businessType() == MessageBusinessType.BUILD_TASK ? "打包任务"
+                    : command.businessType() == MessageBusinessType.SCHEDULED_TASK ? "任务编号" : "执行编号";
+            appendLine(builder, codeLabel, command.businessNo());
         }
         appendLine(builder, "结果", resultText(type));
         if (command.durationSeconds() != null) {
@@ -113,6 +115,8 @@ public class MessageTemplateRenderer {
             if (hasText(command.businessNo())) {
                 raw += "&taskNo=" + command.businessNo();
             }
+        } else if (command.businessType() == MessageBusinessType.SCHEDULED_TASK) {
+            raw = "/scheduled-tasks?taskNo=" + command.businessNo();
         } else {
             if (command.businessId() == null) {
                 return null;
@@ -203,6 +207,9 @@ public class MessageTemplateRenderer {
             case RELEASE_CANCELLED -> "已取消";
             case DB_SCRIPT_FAILED -> "数据库脚本执行失败，主机部署继续执行";
             case TASK_RECOVERED -> "服务重启导致任务中断，已收敛为失败";
+            case SCHEDULE_SUCCESS -> "定时任务执行成功";
+            case SCHEDULE_RETRY -> "定时任务执行失败，将自动重试";
+            case SCHEDULE_FAILED -> "定时任务执行失败，已停止";
         };
     }
 

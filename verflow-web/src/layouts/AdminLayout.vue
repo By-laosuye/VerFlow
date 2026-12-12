@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Bell, Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, Timer, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -157,6 +157,10 @@ async function logout(): Promise<void> {
           <el-menu-item index="/release-applications">
             <el-icon><Tickets /></el-icon>
             <template #title>发布申请</template>
+          </el-menu-item>
+          <el-menu-item index="/scheduled-tasks">
+            <el-icon><Timer /></el-icon>
+            <template #title>定时任务</template>
           </el-menu-item>
         </el-menu-item-group>
         <el-menu-item-group title="平台设置">

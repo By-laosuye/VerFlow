@@ -58,6 +58,9 @@ const messageTypeOptions = [
   { value: 'BUILD_FAILED', label: '打包失败' },
   { value: 'DB_SCRIPT_FAILED', label: '数据库脚本执行失败' },
   { value: 'TASK_RECOVERED', label: '任务中断已收敛' },
+  { value: 'SCHEDULE_SUCCESS', label: '定时任务成功' },
+  { value: 'SCHEDULE_RETRY', label: '定时任务重试' },
+  { value: 'SCHEDULE_FAILED', label: '定时任务失败' },
 ]
 
 /** 等级选项。 */
@@ -190,10 +193,12 @@ function envTone(value: string): string {
   return 'is-neutral'
 }
 
-/** 结果色调由消息类型决定：主动取消不算失败，避免把「已取消」也标成红色。 */
+/** 结果色调由消息类型决定：主动取消不算失败、重试属警告，避免把这两类也标成绿色成功。 */
 function resultTone(row: Pick<MessageListItem, 'messageType' | 'level'>): string {
   if (row.messageType === 'RELEASE_CANCELLED') return 'is-neutral'
-  return row.level === 'ERROR' ? 'is-danger' : 'is-success'
+  if (row.level === 'ERROR') return 'is-danger'
+  if (row.level === 'WARN') return 'is-warning'
+  return 'is-success'
 }
 
 /** 标题前缀「发布成功：」这一段，单独着色表示结果。 */
@@ -634,6 +639,7 @@ onActivated(() => {
 /* 标题前缀按结果着色：成功绿、异常红、取消灰，整列扫过去能看出色带。 */
 .title-prefix { flex: 0 0 auto; margin-right: 6px; font-weight: 600; }
 .title-prefix.is-success { color: #047857; }
+.title-prefix.is-warning { color: #b45309; }
 .title-prefix.is-danger { color: #dc2626; }
 .title-prefix.is-neutral { color: #64748b; }
 .title-text {
@@ -726,6 +732,12 @@ onActivated(() => {
   --hero-accent: #10b981;
   --hero-color: #047857;
   --hero-bg: linear-gradient(100deg, #ecfdf5 0%, #f6fefb 60%, #ffffff 100%);
+}
+.detail-hero.is-warning {
+  --hero-border: #fde68a;
+  --hero-accent: #f59e0b;
+  --hero-color: #b45309;
+  --hero-bg: linear-gradient(100deg, #fffbeb 0%, #fffcf5 60%, #ffffff 100%);
 }
 .detail-hero.is-neutral {
   --hero-border: #e2e8f0;

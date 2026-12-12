@@ -4,9 +4,10 @@ import { useBreadcrumbStore } from '@/stores/breadcrumb'
 
 /** 允许同步到 URL 的筛选字段白名单，避免令牌或凭证等敏感信息进入地址栏。 */
 type SyncField = 'keyword' | 'pageNo' | 'pageSize' | 'status' | 'tab' | 'applicationId' | 'environmentId'
+  | 'taskType' | 'taskNo' | 'creatorUserId' | 'scopeId'
 
 /** 数字型字段从 URL 恢复时需要转换类型，其余字段保持字符串。 */
-const NUMBER_FIELDS: SyncField[] = ['pageNo', 'pageSize', 'applicationId', 'environmentId']
+const NUMBER_FIELDS: SyncField[] = ['pageNo', 'pageSize', 'applicationId', 'environmentId', 'creatorUserId', 'scopeId']
 
 /** 可被同步的 ref 类型，兼容筛选下拉的 null 与可选 ID。 */
 type SyncRef = Ref

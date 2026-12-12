@@ -378,7 +378,9 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
         <h1>发布申请</h1>
         <p>每次发布可上传新包或复用历史包,选择配置后确认执行范围与节奏。</p>
       </div>
-      <el-button type="primary" :icon="Plus" @click="goCreate">新建发布</el-button>
+      <div class="header-actions">
+        <el-button type="primary" :icon="Plus" @click="goCreate">新建发布</el-button>
+      </div>
     </header>
     <section v-loading="loading" class="workspace-panel">
       <div class="filters">
@@ -477,7 +479,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
         </el-table-column>
         <el-table-column prop="description" label="发布说明" min-width="200" show-overflow-tooltip />
         <el-table-column prop="operatorName" label="操作人" width="100" show-overflow-tooltip />
-        <el-table-column label="操作" width="310" fixed="right">
+        <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === '待排队'"
@@ -549,6 +551,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
 
 <style scoped>
 .release-workspace { min-height: calc(100vh - 64px); padding: 32px 36px 44px; } .workspace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 20px; } .workspace-header h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; color: #172033; } .workspace-header p { margin: 0; font-size: 13px; color: #718096; } .workspace-panel { border: 1px solid #e5eaf2; border-radius: 12px; background: #fff; overflow: hidden; } .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #edf0f5; } .filter-item { width: 160px; } .batch-delete { margin-left: auto; } .host-summary { color: #2563eb; cursor: default; } .package-cell { display: grid; gap: 2px; } .package-name { font-size: 13px; color: #172033; word-break: break-all; } .package-git { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; } .package-branch { display: inline-block; max-width: 100%; padding: 0 6px; border-radius: 4px; background: #eff6ff; color: #2563eb; font-size: 11px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; transition: background 0.15s; } .package-branch:hover { background: #dbeafe; } .package-meta { font-size: 12px; color: #718096; } .version-no { font-size: 13px; color: #172033; } .pagination { display: flex; justify-content: flex-end; padding: 16px 20px; border-top: 1px solid #edf0f5; }
+.header-actions { display: flex; align-items: center; gap: 10px; }
 @media (max-width: 900px) { .release-workspace { padding: 20px 16px 28px; } .workspace-header { flex-direction: column; } .filter-item { width: 100%; } }
 </style>
 
