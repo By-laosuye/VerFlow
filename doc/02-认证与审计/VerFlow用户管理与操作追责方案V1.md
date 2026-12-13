@@ -3,7 +3,7 @@
 - 作者：laosuye
 - 日期：2026-12-01
 - 目标应用类型：内网私有化 Web 发布平台（Vue3 + Element Plus / Spring Boot 3 单体 / MySQL + Redis）
-- 文档定位：**最简版**，替代 `VerFlow_P0功能落地顺序与开发计划V1.md` 中的「F-15 最小 RBAC」。原四迭代计划暂缓，先交付本期。
+- 文档定位：**最简版**，替代 `doc/archive/VerFlow_P0功能落地顺序与开发计划V1.md` 中的「F-15 最小 RBAC」。原四迭代计划暂缓，先交付本期。
 
 ---
 
