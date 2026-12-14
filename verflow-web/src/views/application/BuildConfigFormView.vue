@@ -47,6 +47,8 @@ const credentialRules: FormRules = { credentialName: [{ required: true, message:
 
 /** 获取所选应用类型，决定默认构建工具和归档方式。 */
 const selectedApplication = computed(() => applications.value.find((item) => item.id === form.applicationId))
+/** ZIP 应用为静态前端产物，构建过程不调用 Maven，页面不展示也不提交构建 JDK。 */
+const isZipApplication = computed(() => selectedApplication.value?.applicationType === 'ZIP')
 
 /** 格式化已保存的受控构建步骤。 */
 function formatBuildCommand(operationType: BuildOperationType, argumentsValue: string[]): string {
@@ -78,14 +80,19 @@ async function loadBaseData(): Promise<void> {
 
 /** 新增配置选择应用时回填应用默认值；编辑已有配置时保留其环境级覆盖值。 */
 function changeApplication(applicationId: number): void {
+  const application = applications.value.find((item) => item.id === applicationId)
+  const isZip = application?.applicationType === 'ZIP'
   if (!editingId.value) {
-    const application = applications.value.find((item) => item.id === applicationId)
     form.repositoryUrl = application?.repositoryUrl ?? ''
     form.artifactSourcePath = application?.artifactSourcePath ?? ''
     form.artifactNameRule = application?.artifactNameRule ?? ''
     autoArtifactPath.value = form.artifactSourcePath
     autoArtifactName.value = form.artifactNameRule
+    form.buildTool = isZip ? 'PNPM' : 'MAVEN'
   }
+  // 归档方式由应用类型决定：ZIP 是目录产物需平台压缩，JAR/WAR 是单文件搬运；
+  // 切换应用时同步重置，避免沿用上一个应用的归档方式导致保存被拒。
+  form.artifactPackagingMode = isZip ? 'DIRECTORY_TO_ZIP' : 'FILE'
   resetBranches()
 }
 
@@ -167,7 +174,7 @@ function createPayload(): BuildConfigPayload {
   if (!commands.length || commands.some((item) => !item.trim())) throw new Error('请使用 && 正确分隔打包命令')
   const parsed = commands.map((item, index) => parseCommand(item, index + 1))
   if (parsed.some((item) => item.buildTool !== parsed[0].buildTool)) throw new Error('同一配置的多条命令必须使用同一种构建工具')
-  return { ...form, configCode: editingId.value ? form.configCode : `build-${form.applicationId}-${form.environmentId}`, buildTool: parsed[0].buildTool, jdkHome: form.jdkHome?.trim() || null, steps: parsed.map((item) => item.step) }
+  return { ...form, configCode: editingId.value ? form.configCode : `build-${form.applicationId}-${form.environmentId}`, buildTool: parsed[0].buildTool, jdkHome: isZipApplication.value ? null : (form.jdkHome?.trim() || null), steps: parsed.map((item) => item.step) }
 }
 
 /** 保存当前环境的独立构建配置。 */
@@ -195,6 +202,8 @@ async function initialize(): Promise<void> {
       const config = await fetchBuildConfig(editingId.value)
       breadcrumbStore.setLabel(breadcrumbKey, config.configName)
       Object.assign(form, { ...config, steps: [] })
+      // 历史数据可能给 ZIP 应用存过构建 JDK，回填时清空，避免页面上出现无意义配置。
+      if (isZipApplication.value) form.jdkHome = ''
       autoArtifactName.value = config.artifactNameRule
       buildDirectory.value = config.steps[0]?.workingDirectory ?? ''
       buildCommand.value = config.steps.map((item) => formatBuildCommand(item.operationType, item.arguments)).join(' && ')
@@ -204,8 +213,6 @@ async function initialize(): Promise<void> {
       form.applicationId = applications.value.some((item) => item.id === applicationId) ? applicationId : undefined as unknown as number
       if (form.applicationId) {
         changeApplication(form.applicationId)
-        form.buildTool = selectedApplication.value?.applicationType === 'ZIP' ? 'PNPM' : 'MAVEN'
-        form.artifactPackagingMode = selectedApplication.value?.applicationType === 'ZIP' ? 'DIRECTORY_TO_ZIP' : 'FILE'
       }
     }
   } catch { breadcrumbStore.clearLabel(breadcrumbKey); ElMessage.error('构建配置初始化失败') } finally { loading.value = false }
@@ -227,7 +234,7 @@ onMounted(initialize)
     <section class="form-section"><h2>构建配置</h2><el-form :model="form" :rules="rules" label-width="104px" class="form-content">
       <el-form-item label="配置名称" prop="configName"><el-input v-model="form.configName" maxlength="128" placeholder="例如：开发环境构建" /></el-form-item>
       <el-form-item label="关联环境" prop="environmentId"><el-select v-model="form.environmentId" placeholder="请选择环境" class="form-select"><el-option v-for="environment in environments" :key="environment.id" :label="environment.environmentName" :value="environment.id" /></el-select></el-form-item>
-      <el-form-item label="构建 JDK"><JavaHomeInput v-model="form.jdkHome" /><p class="hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
+      <el-form-item v-if="!isZipApplication" label="构建 JDK"><JavaHomeInput v-model="form.jdkHome" /><p class="hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
       <el-form-item label="构建目录"><el-input v-model="buildDirectory" maxlength="512" placeholder="留空表示代码根目录" /></el-form-item>
       <el-form-item label="打包命令"><el-input v-model="buildCommand" maxlength="512" placeholder="例如：mvn clean package -DskipTests 或 pnpm install && pnpm run build" /><p class="hint">支持 mvn、npm install、npm run、pnpm install、pnpm run；多条命令使用 && 分隔。</p></el-form-item>
       <el-form-item label="产物路径" prop="artifactSourcePath"><el-input v-model="form.artifactSourcePath" maxlength="512" @input="fillArtifactNameFromPath" /></el-form-item>

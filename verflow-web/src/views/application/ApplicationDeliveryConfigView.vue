@@ -80,6 +80,8 @@ const buildRules: FormRules = {
 }
 
 const applicationTypeLabel = computed(() => ({ ZIP: '前端 ZIP', JAR: '后端 JAR', WAR: '后端 WAR' }[application.value?.applicationType ?? 'ZIP']))
+/** ZIP 应用为静态前端产物，构建过程不调用 Maven，页面不展示也不提交构建 JDK。 */
+const isZipApplication = computed(() => application.value?.applicationType === 'ZIP')
 const credentialDialogTitle = computed(() => (editingCredential.value ? '编辑 Git 凭证' : '新增 Git 凭证'))
 
 /** 加载页面所需的应用、环境、代码来源和构建配置。 */
@@ -170,6 +172,8 @@ function initializeBuildForm(config?: BuildConfig): void {
       return
     }
     Object.assign(buildForm, { ...config, steps: [] })
+    // 历史数据可能给 ZIP 应用存过构建 JDK，回填时清空，避免页面上出现无意义配置。
+    if (isZipApplication.value) buildForm.jdkHome = ''
     buildWorkingDirectory.value = step.workingDirectory ?? ''
     buildCommand.value = config.steps.map((item) => formatBuildCommand(item.operationType, item.arguments)).join(' && ')
   } else {
@@ -240,7 +244,7 @@ function createBuildPayload(): BuildConfigPayload {
   if (parsedCommands.some((item) => item.buildTool !== buildTool)) {
     throw new Error('同一构建配置的多条命令必须使用同一种构建工具')
   }
-  return { ...buildForm, repositoryUrl: sourceForm.repositoryUrl, gitCredentialId: sourceForm.gitCredentialId, buildTool, jdkHome: buildForm.jdkHome?.trim() || null, steps: parsedCommands.map((item) => item.step) }
+  return { ...buildForm, repositoryUrl: sourceForm.repositoryUrl, gitCredentialId: sourceForm.gitCredentialId, buildTool, jdkHome: isZipApplication.value ? null : (buildForm.jdkHome?.trim() || null), steps: parsedCommands.map((item) => item.step) }
 }
 
 /** 调用后端静态校验接口，绝不执行真实构建。 */
@@ -362,9 +366,9 @@ onMounted(loadData)
     </section>
 
     <section class="config-section">
-      <div class="section-heading"><div><h2>构建配置</h2><p>定义构建目录、构建 JDK、打包命令和制品归档规则。</p></div></div>
+      <div class="section-heading"><div><h2>构建配置</h2><p>{{ isZipApplication ? '定义构建目录、打包命令和制品归档规则。' : '定义构建目录、构建 JDK、打包命令和制品归档规则。' }}</p></div></div>
       <el-form ref="buildFormRef" :model="buildForm" :rules="buildRules" label-width="104px" class="source-form">
-        <el-form-item label="构建 JDK"><JavaHomeInput v-model="buildForm.jdkHome" /><p class="build-command-hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
+        <el-form-item v-if="!isZipApplication" label="构建 JDK"><JavaHomeInput v-model="buildForm.jdkHome" /><p class="build-command-hint">仅用于本次打包调起的 Maven 子进程，留空则使用全局配置中的构建 JDK。</p></el-form-item>
         <el-form-item label="构建目录"><el-input v-model="buildWorkingDirectory" maxlength="512" placeholder="留空表示代码根目录" /></el-form-item>
         <el-form-item label="打包命令"><el-input v-model="buildCommand" maxlength="512" placeholder="例如：mvn clean package -DskipTests 或 pnpm install && pnpm run build" /><p class="build-command-hint">支持 mvn、npm install、npm run、pnpm install、pnpm run；多条命令使用 && 分隔。</p></el-form-item>
         <el-form-item label="产物路径" prop="artifactSourcePath"><el-input v-model="buildForm.artifactSourcePath" /></el-form-item>

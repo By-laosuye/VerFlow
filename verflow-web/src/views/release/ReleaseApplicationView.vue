@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, toRef } from 'vue'
+import { onActivated, onMounted, reactive, ref, toRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Document, Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -95,6 +95,19 @@ onMounted(async () => {
   const envId = Number(route.query.environmentId)
   if (Number.isFinite(envId) && envId > 0) filters.environmentId = envId
   await Promise.all([loadOptions(), loadApplications()])
+})
+
+/**
+ * 页面被 keep-alive 缓存，切回标签不会重新执行 onMounted，
+ * 导致新建或执行中的申请在列表里看不到；首次激活由 onMounted 负责，之后每次激活都重新拉取。
+ */
+let activatedOnce = false
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  void loadApplications()
 })
 
 /** 加载筛选用的应用与环境下拉数据。 */
