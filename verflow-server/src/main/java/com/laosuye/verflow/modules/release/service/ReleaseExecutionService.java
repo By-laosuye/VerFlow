@@ -456,16 +456,24 @@ public class ReleaseExecutionService {
 
     /**
      * 发布前执行关联数据库的未同步脚本。
-     * 未关联数据库或 ZIP 包直接跳过；脚本失败只记录日志不抛异常，主机部署照常继续。
+     * ZIP 包没有数据库环节直接返回；JAR/WAR 无论是否关联数据库都推进该步骤,
+     * 保证页面步骤条上数据库节点始终存在,未关联或没有待执行脚本时按完成处理,跳过原因只写日志。
+     * 脚本失败只记录日志不抛异常,主机部署照常继续。
      */
     private void executeDatabaseScripts(ReleaseApplication application, ReleaseConfigSnapshot snapshot, Path logFile) {
-        if (snapshot == null || snapshot.databaseConfigId() == null
-                || "ZIP".equals(application.getApplicationType())) {
+        if ("ZIP".equals(application.getApplicationType())) {
+            // ZIP 静态资源没有数据库环节,页面也不展示该节点,这里只留一条日志便于排查
             releaseLogService.append(logFile, null, ReleaseStep.DB_MIGRATION.getCode(),
-                    "未关联数据库配置或应用类型为 ZIP，跳过数据库脚本步骤");
+                    "应用类型为 ZIP，无数据库脚本步骤");
             return;
         }
+        // 先推进步骤状态,未关联数据库或没有待执行脚本时也要落成"已完成",不能停在待排队
         updateStep(application, ReleaseStep.DB_MIGRATION);
+        if (snapshot == null || snapshot.databaseConfigId() == null) {
+            releaseLogService.append(logFile, null, ReleaseStep.DB_MIGRATION.getCode(),
+                    "未关联数据库配置，跳过数据库脚本执行");
+            return;
+        }
         releaseLogService.append(logFile, null, ReleaseStep.DB_MIGRATION.getCode(),
                 "进入步骤：执行数据库脚本，数据库配置 " + (snapshot.databaseConfigName() == null
                         ? snapshot.databaseConfigId() : snapshot.databaseConfigName()));
@@ -935,7 +943,7 @@ public class ReleaseExecutionService {
                 .orderByAsc(ReleaseApplicationHost::getSortOrder));
     }
 
-    /** 生成全局唯一执行编号,写入申请并作为日志与备份目录名。 */
+    /** 生成全局唯一执行编号,写入申请并作为日志目录标识,同时是版本号缺失时的命名兜底。 */
     private String createExecutionNo() {
         return "REL" + LocalDateTime.now().format(EXECUTION_NO_FORMAT)
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
@@ -990,23 +998,22 @@ public class ReleaseExecutionService {
 
     /**
      * 按全局步骤顺序推导各步骤展示状态,并只返回本次发布实际会执行的步骤。
-     * ZIP 静态资源不涉及停服、启动与健康检查,非在线打包来源不涉及拉取代码与打包构建,
+     * ZIP 静态资源不涉及停服、启动、健康检查与数据库脚本,非在线打包来源不涉及拉取代码与打包构建,
      * 这些不适用步骤不再进入响应,页面步骤条按应用类型与包来源自适应长度。
-     * 数据库脚本步骤即使不适用也保留节点,执行到时显示成功,跳过原因只写日志,避免步骤条突然少一个节点。
+     * 数据库节点只对 ZIP 隐藏:JAR/WAR 即使未关联数据库或没有待执行脚本也保留该节点,
+     * 由 {@link #executeDatabaseScripts} 推进为完成,跳过原因只写执行日志。
      */
     private List<ReleaseExecutionStepResponse> buildSteps(ReleaseApplication application) {
         boolean onlineBuild = PackageSourceType.ONLINE_BUILD.getCode().equals(application.getPackageSourceType());
         boolean zipPackage = "ZIP".equals(application.getApplicationType());
         boolean healthCheckEnabled = healthCheckEnabled(application);
-        boolean databaseLinked = databaseLinked(application);
         boolean platformScript = platformScript(application);
         List<ReleaseExecutionStepResponse> steps = new ArrayList<>();
         for (ReleaseStep step : ReleaseStep.values()) {
-            // 数据库脚本步骤即使本次不适用也保留在步骤条中,其余不适用步骤不再进入响应
-            if (ReleaseStep.DB_MIGRATION != step
-                    && isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) continue;
+            // 不适用的步骤不进入响应，页面步骤条按应用类型与包来源自适应长度
+            if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, platformScript)) continue;
             steps.add(new ReleaseExecutionStepResponse(step.getCode(), step.getStepName(),
-                    resolveStepStatus(application, step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked,
+                    resolveStepStatus(application, step, onlineBuild, zipPackage, healthCheckEnabled,
                             platformScript)));
         }
         return steps;
@@ -1018,22 +1025,17 @@ public class ReleaseExecutionService {
      * 执行已终止时当前步骤之后(含未执行到的结果汇总)一律返回“未执行”,
      * 避免失败步骤后面夹着灰色待排队步骤、末尾结果汇总却是红色的矛盾展示。
      * 不适用的步骤已由 {@link #buildSteps} 过滤,此处的跳过分支仅作防御。
-     * 数据库脚本步骤不参与过滤,未关联时执行到该阶段显示成功,跳过说明只写日志,真实执行阶段不跑脚本。
      */
     private String resolveStepStatus(ReleaseApplication application, ReleaseStep step, boolean onlineBuild,
-            boolean zipPackage, boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
+            boolean zipPackage, boolean healthCheckEnabled, boolean platformScript) {
         String status = application.getStatus();
         int currentIndex = ReleaseStep.indexOf(application.getCurrentStep());
         boolean waiting = ReleaseStatus.WAITING.getValue().equals(status);
         boolean notStarted = waiting || currentIndex < 0;
-        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, databaseLinked, platformScript)) {
+        if (isSkippedStep(step, onlineBuild, zipPackage, healthCheckEnabled, platformScript)) {
             if (notStarted) return "待排队";
-            if (step.ordinal() <= currentIndex) {
-                // 数据库脚本未关联时节点显示完成，跳过原因只写入执行日志，不在步骤条上暴露
-                if (ReleaseStep.DB_MIGRATION == step) return ReleaseStatus.SUCCESS.getValue();
-                return "跳过";
-            }
-            return ReleaseStatus.RUNNING.getValue().equals(status) ? "待排队" : "未执行";
+            return step.ordinal() <= currentIndex ? "跳过"
+                    : (ReleaseStatus.RUNNING.getValue().equals(status) ? "待排队" : "未执行");
         }
         if (ReleaseStep.FINISH == step) {
             if (ReleaseStatus.RUNNING.getValue().equals(status)) {
@@ -1057,11 +1059,14 @@ public class ReleaseExecutionService {
         return "未执行";
     }
 
-    /** 判断步骤在本次发布中是否不适用,不适用时页面展示为跳过;数据库脚本节点始终保留在步骤条中。 */
+    /**
+     * 判断步骤在本次发布中是否不适用；不适用的步骤既不执行也不进入页面步骤条。
+     * 数据库步骤只对 ZIP 不适用:JAR/WAR 恒定保留,无脚本可执行时按完成展示,由执行阶段推进步骤状态。
+     */
     private boolean isSkippedStep(ReleaseStep step, boolean onlineBuild, boolean zipPackage,
-            boolean healthCheckEnabled, boolean databaseLinked, boolean platformScript) {
+            boolean healthCheckEnabled, boolean platformScript) {
         if (ReleaseStep.GIT_CHECKOUT == step || ReleaseStep.BUILD_PACKAGE == step) return !onlineBuild;
-        if (ReleaseStep.DB_MIGRATION == step) return !databaseLinked;
+        if (ReleaseStep.DB_MIGRATION == step) return zipPackage;
         if (ReleaseStep.WRITE_SCRIPT == step) return zipPackage || !platformScript;
         // 平台生成的脚本自带先停后启,停止动作并入启动步骤,页面上不再显示独立的停止步骤
         if (ReleaseStep.STOP_SERVICE == step) return zipPackage || platformScript;
@@ -1079,13 +1084,6 @@ public class ReleaseExecutionService {
         ReleaseConfigSnapshot snapshot = readSnapshotQuietly(application.getDeploymentConfigSnapshotJson());
         return snapshot != null && Integer.valueOf(1).equals(snapshot.scriptMode())
                 && snapshot.startScriptContent() != null && !snapshot.startScriptContent().isBlank();
-    }
-
-    /** 发布配置快照关联数据库时展示数据库脚本步骤；ZIP 包固定跳过。 */
-    private boolean databaseLinked(ReleaseApplication application) {
-        if ("ZIP".equals(application.getApplicationType())) return false;
-        ReleaseConfigSnapshot snapshot = readSnapshotQuietly(application.getDeploymentConfigSnapshotJson());
-        return snapshot != null && snapshot.databaseConfigId() != null;
     }
 
     /** 读取配置快照判断是否启用健康检查,解析失败时按未启用处理。 */

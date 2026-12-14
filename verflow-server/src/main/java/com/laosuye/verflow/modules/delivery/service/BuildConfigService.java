@@ -223,8 +223,9 @@ public class BuildConfigService {
         }
         boolean directoryPackaging = "DIRECTORY_TO_ZIP".equals(request.artifactPackagingMode());
         if ("ZIP".equals(applicationType)) {
+            // 单文件归档只做搬运，产物必须是已存在的 .zip；目录产物必须交给平台压缩，两者不可混用。
             if (!directoryPackaging && !sourcePath.toLowerCase().endsWith(".zip")) {
-                throw new IllegalArgumentException("ZIP应用的文件归档模式必须使用.zip产物路径");
+                throw new IllegalArgumentException("ZIP应用选择单文件归档时，产物路径必须是.zip文件；若产物是目录，请把归档方式改为目录压缩为ZIP");
             }
         } else if (directoryPackaging) {
             throw new IllegalArgumentException("JAR和WAR应用仅支持单文件归档");

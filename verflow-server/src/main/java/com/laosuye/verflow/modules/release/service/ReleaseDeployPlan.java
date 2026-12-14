@@ -16,8 +16,8 @@ import java.util.regex.Pattern;
  * 所有远端目录、脚本名、健康检查参数在此统一校验与归一化,执行阶段只使用校验后的结果,
  * 不再接受前端传入的路径、命令或主机信息。
  *
- * @param executionNo 本次执行编号,用于远端临时文件命名
- * @param versionNo 本次发布的版本号,同时作为远端备份目录名
+ * @param executionNo 本次执行编号,用于执行日志与并发锁标识
+ * @param versionNo 本次发布的版本号,用于远端备份目录、上传临时文件与解压目录命名
  * @param applicationType 应用类型:ZIP、JAR、WAR
  * @param root 受控部署根目录:ZIP 为部署根目录,JAR/WAR 为服务根目录
  * @param targetPath 发布内容落点:ZIP 为资源目录,JAR/WAR 为部署目录
@@ -98,21 +98,24 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
     }
 
     /**
-     * 发布包在目标主机上的临时存放路径,文件名由执行编号与扩展名生成,不使用用户提供的文件名。
+     * 发布包在目标主机上的临时存放路径。
+     * 文件名使用发布版本号(如 20261214.V2.zip),与备份目录命名保持一致,运维登录主机后可直接按版本辨识;
+     * 版本号缺失时 versionNo 已回退为执行编号,此处不再单独兜底。
      *
      * @return 远端临时文件绝对路径
      */
     public String remotePackagePath() {
-        return uploadPath + "/" + executionNo + "." + applicationType.toLowerCase(Locale.ROOT);
+        return uploadPath + "/" + versionNo + "." + applicationType.toLowerCase(Locale.ROOT);
     }
 
     /**
-     * ZIP 发布包解压目录,固定位于上传目录下且按执行编号隔离。
+     * ZIP 发布包解压目录,固定位于上传目录下,目录名同样使用发布版本号(unpack-{版本号})。
+     * 解压目录在替换前会被删除重建,因此同一版本重复发布时以最后一次为准,不再按执行编号隔离。
      *
      * @return 远端解压目录绝对路径
      */
     public String unpackPath() {
-        return uploadPath + "/unpack-" + executionNo;
+        return uploadPath + "/unpack-" + versionNo;
     }
 
     /**
@@ -136,7 +139,7 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         if (application == null || snapshot == null) throw new IllegalArgumentException("发布配置快照缺失,无法执行发布");
         String executionNo = application.getExecutionNo();
         if (executionNo == null || executionNo.isBlank()) throw new IllegalArgumentException("发布执行编号缺失,无法执行发布");
-        // 备份目录按版本号命名,版本号缺失或不可用时回退到执行编号,保证目录名始终可用
+        // 备份目录、上传临时文件与解压目录统一按版本号命名,版本号缺失或不可用时回退到执行编号,保证名字始终可用
         String backupName = safeBackupName(application, executionNo);
         String applicationType = application.getApplicationType();
         if (applicationType == null || applicationType.isBlank()) {
