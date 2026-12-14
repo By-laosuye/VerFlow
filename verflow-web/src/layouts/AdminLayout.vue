@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Bell, Box, Coin, Connection, Document, Expand, Files, Fold, HomeFilled, Key, List, Monitor, Promotion, Setting, SwitchButton, Tickets, Timer, User } from '@element-plus/icons-vue'
+import { Bell, Expand, Fold, Menu, SwitchButton } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { onBeforeUnmount, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteMeta } from 'vue-router'
+import { MENU_GROUP_ENTRIES, STANDALONE_ENTRIES } from '@/config/menu'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import TagView from '@/components/TagView.vue'
 import { useMessageNotifier } from '@/composables/useMessageNotifier'
@@ -64,6 +65,25 @@ watch(
   { immediate: true },
 )
 
+/** 从路由元数据读取菜单标题，保证侧边栏文案与面包屑使用同一份名称。 */
+function menuTitle(path: string): string {
+  const meta: RouteMeta = router.resolve(path).meta
+  return (meta.breadcrumb?.title ?? meta.title ?? path) as string
+}
+
+/** 折叠模式下计算默认展开的分组：当前路径命中项优先，详情页按面包屑分组名匹配。 */
+function activeMenuGroups(): string[] {
+  if (appStore.menuDisplayMode !== 'collapsed') {
+    return []
+  }
+  const currentPath = route.path
+  const groupName = route.meta.breadcrumb?.group
+  const index = MENU_GROUP_ENTRIES.findIndex(
+    (group) => group.items.some((entry) => entry.path === currentPath) || group.title === groupName,
+  )
+  return index >= 0 ? [`group-${index}`] : []
+}
+
 /**
  * 计算页面组件的 key：路由名 + 记录 ID + 该标签的刷新版本号。
  * 用普通函数而非 computed，确保刷新版本号新增属性时也能实时取到最新 key，
@@ -103,80 +123,58 @@ async function logout(): Promise<void> {
       </div>
 
       <el-menu
+        :key="appStore.menuDisplayMode"
         :default-active="$route.path"
+        :default-openeds="activeMenuGroups()"
         :collapse="appStore.sidebarCollapsed"
         :collapse-transition="false"
         router
         class="admin-menu"
       >
-        <el-menu-item index="/">
-          <el-icon><HomeFilled /></el-icon>
-          <template #title>首页看板</template>
+        <el-menu-item
+          v-for="entry in STANDALONE_ENTRIES"
+          :key="entry.path"
+          :index="entry.path"
+        >
+          <el-icon><component :is="entry.icon" /></el-icon>
+          <template #title>{{ menuTitle(entry.path) }}</template>
         </el-menu-item>
-        <el-menu-item index="/messages">
-          <el-icon><Bell /></el-icon>
-          <template #title>消息中心</template>
-        </el-menu-item>
-        <el-menu-item-group title="基础配置">
-          <el-menu-item index="/hosts">
-            <el-icon><Monitor /></el-icon>
-            <template #title>主机管理</template>
-          </el-menu-item>
-          <el-menu-item index="/environments">
-            <el-icon><Connection /></el-icon>
-            <template #title>环境配置</template>
-          </el-menu-item>
-          <el-menu-item index="/applications">
-            <el-icon><Files /></el-icon>
-            <template #title>应用管理</template>
-          </el-menu-item>
-          <el-menu-item index="/git-credentials">
-            <el-icon><Key /></el-icon>
-            <template #title>凭证管理</template>
-          </el-menu-item>
-        </el-menu-item-group>
-        <el-menu-item-group title="数据库管理">
-          <el-menu-item index="/database-configs">
-            <el-icon><Coin /></el-icon>
-            <template #title>数据库配置</template>
-          </el-menu-item>
-          <el-menu-item index="/db-scripts">
-            <el-icon><Document /></el-icon>
-            <template #title>数据库脚本</template>
-          </el-menu-item>
-        </el-menu-item-group>
-        <el-menu-item-group title="交付管理">
-          <el-menu-item index="/build-configs">
-            <el-icon><Box /></el-icon>
-            <template #title>构建配置</template>
-          </el-menu-item>
-          <el-menu-item index="/deployment-configs">
-            <el-icon><Promotion /></el-icon>
-            <template #title>发布配置</template>
-          </el-menu-item>
-          <el-menu-item index="/release-applications">
-            <el-icon><Tickets /></el-icon>
-            <template #title>发布申请</template>
-          </el-menu-item>
-          <el-menu-item index="/scheduled-tasks">
-            <el-icon><Timer /></el-icon>
-            <template #title>定时任务</template>
-          </el-menu-item>
-        </el-menu-item-group>
-        <el-menu-item-group title="平台设置">
-          <el-menu-item index="/users">
-            <el-icon><User /></el-icon>
-            <template #title>用户管理</template>
-          </el-menu-item>
-          <el-menu-item index="/operation-logs">
-            <el-icon><List /></el-icon>
-            <template #title>操作日志</template>
-          </el-menu-item>
-          <el-menu-item index="/global-config">
-            <el-icon><Setting /></el-icon>
-            <template #title>全局配置</template>
-          </el-menu-item>
-        </el-menu-item-group>
+        <template v-if="appStore.menuDisplayMode === 'flat'">
+          <el-menu-item-group
+            v-for="group in MENU_GROUP_ENTRIES"
+            :key="group.title"
+            :title="group.title"
+          >
+            <el-menu-item
+              v-for="entry in group.items"
+              :key="entry.path"
+              :index="entry.path"
+            >
+              <el-icon><component :is="entry.icon" /></el-icon>
+              <template #title>{{ menuTitle(entry.path) }}</template>
+            </el-menu-item>
+          </el-menu-item-group>
+        </template>
+        <template v-else>
+          <el-sub-menu
+            v-for="(group, groupIndex) in MENU_GROUP_ENTRIES"
+            :key="group.title"
+            :index="`group-${groupIndex}`"
+          >
+            <template #title>
+              <el-icon><component :is="group.icon" /></el-icon>
+              <span>{{ group.title }}</span>
+            </template>
+            <el-menu-item
+              v-for="entry in group.items"
+              :key="entry.path"
+              :index="entry.path"
+            >
+              <el-icon><component :is="entry.icon" /></el-icon>
+              <template #title>{{ menuTitle(entry.path) }}</template>
+            </el-menu-item>
+          </el-sub-menu>
+        </template>
       </el-menu>
     </el-aside>
 
@@ -201,6 +199,20 @@ async function logout(): Promise<void> {
             <span v-if="messageStore.unreadCount > 0" class="bell-badge">
               {{ messageStore.unreadCount > 99 ? '99+' : messageStore.unreadCount }}
             </span>
+          </button>
+        </el-tooltip>
+        <!-- 菜单展示模式切换：与铃铛同为原生 button，避免 tooltip 克隆节点转发事件丢点击。 -->
+        <el-tooltip
+          :content="appStore.menuDisplayMode === 'flat' ? '切换为折叠菜单' : '切换为平铺菜单'"
+          placement="bottom"
+        >
+          <button
+            type="button"
+            class="header-bell"
+            aria-label="切换菜单展示模式"
+            @click="appStore.toggleMenuDisplayMode"
+          >
+            <el-icon :size="19"><Menu /></el-icon>
           </button>
         </el-tooltip>
         <el-dropdown trigger="click">
@@ -327,6 +339,28 @@ async function logout(): Promise<void> {
   padding: 8px 0 !important;
   color: transparent;
   font-size: 0;
+}
+
+.admin-menu :deep(.el-sub-menu__title) {
+  height: 42px;
+  margin: 1px 0;
+  border-radius: 6px;
+  color: #475569;
+  line-height: 42px;
+}
+
+.admin-menu :deep(.el-sub-menu__title:hover) {
+  background: #f5f7fb;
+}
+
+.admin-menu :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
+  color: #2563eb;
+  font-weight: 500;
+}
+
+.admin-menu :deep(.el-sub-menu .el-menu-item) {
+  height: 38px;
+  line-height: 38px;
 }
 
 .admin-main {

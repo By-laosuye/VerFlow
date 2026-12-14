@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory, type LocationQuery, type RouteRecordRaw } from 'vue-router'
+import { MENU_GROUP } from '@/config/menu'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
@@ -75,7 +76,7 @@ const routes: RouteRecordRaw[] = [
         component: HostManagementView,
         meta: {
           title: '主机管理',
-          breadcrumb: { title: '主机管理', group: '基础配置' },
+          breadcrumb: { title: '主机管理', group: MENU_GROUP.BASIC },
         },
       },
       {
@@ -84,7 +85,7 @@ const routes: RouteRecordRaw[] = [
         component: EnvironmentManagementView,
         meta: {
           title: '环境配置',
-          breadcrumb: { title: '环境配置', group: '基础配置' },
+          breadcrumb: { title: '环境配置', group: MENU_GROUP.BASIC },
         },
       },
       {
@@ -93,7 +94,7 @@ const routes: RouteRecordRaw[] = [
         component: ApplicationManagementView,
         meta: {
           title: '应用管理',
-          breadcrumb: { title: '应用管理', group: '基础配置' },
+          breadcrumb: { title: '应用管理', group: MENU_GROUP.BASIC },
         },
       },
       {
@@ -102,7 +103,7 @@ const routes: RouteRecordRaw[] = [
         component: GitCredentialManagementView,
         meta: {
           title: '凭证管理',
-          breadcrumb: { title: '凭证管理', group: '基础配置' },
+          breadcrumb: { title: '凭证管理', group: MENU_GROUP.BASIC },
         },
       },
       {
@@ -111,7 +112,7 @@ const routes: RouteRecordRaw[] = [
         component: DatabaseConfigView,
         meta: {
           title: '数据库配置',
-          breadcrumb: { title: '数据库配置', group: '数据库管理' },
+          breadcrumb: { title: '数据库配置', group: MENU_GROUP.DATABASE },
         },
       },
       {
@@ -120,7 +121,7 @@ const routes: RouteRecordRaw[] = [
         component: DbScriptView,
         meta: {
           title: '数据库脚本',
-          breadcrumb: { title: '数据库脚本', group: '数据库管理' },
+          breadcrumb: { title: '数据库脚本', group: MENU_GROUP.DATABASE },
         },
       },
       {
@@ -129,7 +130,7 @@ const routes: RouteRecordRaw[] = [
         component: BuildRuntimeConfigView,
         meta: {
           title: '全局配置',
-          breadcrumb: { title: '全局配置', group: '平台设置' },
+          breadcrumb: { title: '全局配置', group: MENU_GROUP.SYSTEM },
         },
       },
       {
@@ -138,7 +139,7 @@ const routes: RouteRecordRaw[] = [
         component: UserManagementView,
         meta: {
           title: '用户管理',
-          breadcrumb: { title: '用户管理', group: '平台设置' },
+          breadcrumb: { title: '用户管理', group: MENU_GROUP.SYSTEM },
         },
       },
       {
@@ -147,7 +148,7 @@ const routes: RouteRecordRaw[] = [
         component: OperationLogView,
         meta: {
           title: '操作日志',
-          breadcrumb: { title: '操作日志', group: '平台设置' },
+          breadcrumb: { title: '操作日志', group: MENU_GROUP.SYSTEM },
         },
       },
       {
@@ -158,7 +159,7 @@ const routes: RouteRecordRaw[] = [
           title: '代码与构建',
           breadcrumb: {
             title: '代码与构建',
-            group: '基础配置',
+            group: MENU_GROUP.BASIC,
             parent: 'application-management',
             dynamic: 'applicationName',
             fallbackTitle: '应用详情',
@@ -171,7 +172,7 @@ const routes: RouteRecordRaw[] = [
         component: BuildConfigEntryView,
         meta: {
           title: '构建配置',
-          breadcrumb: { title: '构建配置', group: '交付管理' },
+          breadcrumb: { title: '构建配置', group: MENU_GROUP.DELIVERY },
         },
       },
       {
@@ -180,7 +181,7 @@ const routes: RouteRecordRaw[] = [
         component: ReleaseApplicationView,
         meta: {
           title: '发布申请',
-          breadcrumb: { title: '发布申请', group: '交付管理' },
+          breadcrumb: { title: '发布申请', group: MENU_GROUP.DELIVERY },
         },
       },
       {
@@ -189,7 +190,7 @@ const routes: RouteRecordRaw[] = [
         component: ScheduledTaskView,
         meta: {
           title: '定时任务',
-          breadcrumb: { title: '定时任务', group: '交付管理' },
+          breadcrumb: { title: '定时任务', group: MENU_GROUP.DELIVERY },
         },
       },
       {
@@ -200,7 +201,7 @@ const routes: RouteRecordRaw[] = [
           title: '修改定时任务',
           breadcrumb: {
             title: '修改定时任务',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'scheduled-task-management',
             dynamic: 'taskNo',
             fallbackTitle: '定时任务详情',
@@ -215,7 +216,7 @@ const routes: RouteRecordRaw[] = [
           title: '新建定时任务',
           breadcrumb: {
             title: '新建定时任务',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'scheduled-task-management',
           },
         },
@@ -228,7 +229,7 @@ const routes: RouteRecordRaw[] = [
           title: '定时任务详情',
           breadcrumb: {
             title: '定时任务详情',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'scheduled-task-management',
             dynamic: 'taskNo',
             fallbackTitle: '定时任务详情',
@@ -243,7 +244,7 @@ const routes: RouteRecordRaw[] = [
           title: '新建发布申请',
           breadcrumb: {
             title: '新建发布申请',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'release-application-management',
           },
         },
@@ -256,7 +257,7 @@ const routes: RouteRecordRaw[] = [
           title: '编辑发布申请',
           breadcrumb: {
             title: '编辑发布申请',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'release-application-management',
             dynamic: 'releaseNo',
             fallbackTitle: '发布申请详情',
@@ -271,7 +272,7 @@ const routes: RouteRecordRaw[] = [
           title: '发布执行进度',
           breadcrumb: {
             title: '发布执行进度',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'release-application-management',
             dynamic: 'releaseNo',
             fallbackTitle: '发布执行',
@@ -284,7 +285,7 @@ const routes: RouteRecordRaw[] = [
         component: DeploymentConfigView,
         meta: {
           title: '发布配置',
-          breadcrumb: { title: '发布配置', group: '交付管理' },
+          breadcrumb: { title: '发布配置', group: MENU_GROUP.DELIVERY },
         },
       },
       {
@@ -295,7 +296,7 @@ const routes: RouteRecordRaw[] = [
           title: '新增发布配置',
           breadcrumb: {
             title: '新增发布配置',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'deployment-config-management',
           },
         },
@@ -308,7 +309,7 @@ const routes: RouteRecordRaw[] = [
           title: '编辑发布配置',
           breadcrumb: {
             title: '编辑发布配置',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'deployment-config-management',
             dynamic: 'configName',
             fallbackTitle: '发布配置详情',
@@ -323,7 +324,7 @@ const routes: RouteRecordRaw[] = [
           title: '新增构建配置',
           breadcrumb: {
             title: '新增构建配置',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'build-config-entry',
           },
         },
@@ -336,7 +337,7 @@ const routes: RouteRecordRaw[] = [
           title: '编辑构建配置',
           breadcrumb: {
             title: '编辑构建配置',
-            group: '交付管理',
+            group: MENU_GROUP.DELIVERY,
             parent: 'build-config-entry',
             dynamic: 'configName',
             fallbackTitle: '构建配置详情',
