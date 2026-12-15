@@ -58,6 +58,7 @@ const form = reactive<DeploymentConfigPayload>({
   hostIds: [],
   deploymentMode: "SERIAL",
   maxParallelism: 1,
+  backupEnabled: 1,
   status: 1,
   remark: "",
   scriptMode: 0,
@@ -362,6 +363,8 @@ async function initialize(): Promise<void> {
             })),
       });
       form.hostIds = config.hosts.map((host) => host.id);
+      // 备份开关与脚本模式以配置详情为准，历史配置无该字段时按开启处理
+      form.backupEnabled = config.backupEnabled === 0 ? 0 : 1;
       // 脚本模式与参数以配置详情为准，历史配置无该字段时按手工维护处理
       form.scriptMode = config.scriptMode === 1 ? 1 : 0;
       form.scriptConfig = config.scriptConfig ?? null;
@@ -511,6 +514,14 @@ onMounted(initialize);
             :max="20"
             controls-position="right"
           /><span class="field-hint">串行发布固定为 1</span></el-form-item
+        ><el-form-item
+          ><template #label><span class="label-with-help">备份<el-tooltip content="关闭后发布时不再备份当前版本，并清理目标机上的历史备份目录与临时上传目录。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template>
+          <el-switch
+            v-model="form.backupEnabled"
+            :active-value="1"
+            :inactive-value="0"
+            active-text="开启"
+            inactive-text="关闭" /></el-form-item
         ><el-form-item
           ><template #label><span class="label-with-help">状态<el-tooltip content="停用后的配置不可用于新建发布任务，已保存的配置数据不会被删除。" placement="top"><el-icon class="field-help"><QuestionFilled /></el-icon></el-tooltip></span></template>
           <el-switch

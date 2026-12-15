@@ -237,6 +237,15 @@ public class ReleaseHostDeployService {
     private void backup(ClientSession session, HostDeployContext context) throws Exception {
         ReleaseDeployPlan plan = context.plan;
         runStep(context, ReleaseHostStep.BACKUP, () -> {
+            if (!plan.backupEnabled()) {
+                // 关闭备份时不再保留旧版本：删除整个备份根目录（含历史版本），操作结果写入发布日志
+                String backupRoot = parentOf(plan.backupPath());
+                context.append(ReleaseHostStep.BACKUP, "备份已关闭，清理历史备份目录：" + backupRoot);
+                executeChecked(session, context, "rm -rf " + quote(backupRoot), COMMAND_TIMEOUT,
+                        "清理历史备份目录失败");
+                context.append(ReleaseHostStep.BACKUP, "历史备份目录已清理：" + backupRoot);
+                return;
+            }
             context.append(ReleaseHostStep.BACKUP, "备份目录（按发布版本 " + plan.versionNo() + " 命名）："
                     + plan.backupPath());
             // 版本号唯一对应一次发布,重建目录可避免同名历史内容与本次备份混在一起
@@ -439,7 +448,21 @@ public class ReleaseHostDeployService {
             executeChecked(session, context, "rm -f " + quote(plan.remotePackagePath()), SHORT_COMMAND_TIMEOUT,
                     "清理远端临时发布包失败");
             context.append(ReleaseHostStep.REPLACE_PACKAGE, "远端临时发布包已清理");
+            if (!plan.backupEnabled() && isRemovableUploadPath(plan)) {
+                // 仅在上传目录是部署根目录下的独立子目录时才整体删除，避免误删部署根目录本身
+                context.append(ReleaseHostStep.REPLACE_PACKAGE, "备份已关闭，清理临时上传目录：" + plan.uploadPath());
+                executeChecked(session, context, "rm -rf " + quote(plan.uploadPath()), COMMAND_TIMEOUT,
+                        "清理临时上传目录失败");
+                context.append(ReleaseHostStep.REPLACE_PACKAGE, "临时上传目录已清理：" + plan.uploadPath());
+            }
         });
+    }
+
+    /** 判断上传目录是否为部署根目录下的独立子目录，只有这种情况才允许整体删除。 */
+    private boolean isRemovableUploadPath(ReleaseDeployPlan plan) {
+        String root = plan.root();
+        String upload = plan.uploadPath();
+        return !upload.equals(root) && upload.startsWith(root.endsWith("/") ? root : root + "/");
     }
 
     /** 启动服务:在脚本目录后台执行发布配置指定的启动脚本,输出追加到受控日志文件。 */

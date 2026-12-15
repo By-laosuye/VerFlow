@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
  * @param retryCount 健康检查重试次数
  * @param startupWaitSeconds 启动后采集服务日志的最长等待秒数,等待结束后再执行健康检查
  * @param maxParallelism 主机发布最大并发数,串行模式固定为 1
+ * @param backupEnabled 是否需要备份,关闭时发布前清理历史备份与临时目录
  * @param scriptMode 启动脚本维护方式:0-手工维护,1-平台生成并在本步骤写入目标主机
  * @param startScriptContent 平台生成的启动脚本内容,手工维护模式下为空
  * @param stopScriptContent 已废弃:平台脚本改为单文件(先停后启)，新申请恒为空，仅为兼容历史快照保留
@@ -46,7 +47,7 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
         String targetPath, String uploadPath, String backupPath, String scriptPath, String startScript,
         String logFilePath, String healthProtocol, int healthPort, String healthPath,
         String healthMethod, Set<Integer> expectedStatusCodes, int healthTimeoutSeconds, int retryIntervalSeconds,
-        int retryCount, int startupWaitSeconds, int maxParallelism, Integer scriptMode, String startScriptContent,
+        int retryCount, int startupWaitSeconds, int maxParallelism, boolean backupEnabled, Integer scriptMode, String startScriptContent,
         String stopScriptContent, String artifactName) {
 
     /** 远端绝对路径白名单,只允许字母、数字、点、下划线、短横线与斜杠。 */
@@ -185,7 +186,10 @@ public record ReleaseDeployPlan(String executionNo, String versionNo, String app
                 parseInt(variables.get("retryIntervalSeconds"), 5, 1, 300, "健康检查重试间隔"),
                 parseInt(variables.get("retryCount"), 30, 0, 60, "健康检查重试次数"),
                 parseInt(variables.get("startupWaitSeconds"), 15, 3, 120, "启动日志等待时间"),
-                resolveParallelism(snapshot), scriptMode, snapshot.startScriptContent(),
+                resolveParallelism(snapshot),
+                // 历史快照没有备份开关字段,按开启处理,保证在途和历史发布行为不变
+                !Boolean.FALSE.equals(snapshot.backupEnabled()),
+                scriptMode, snapshot.startScriptContent(),
                 snapshot.stopScriptContent(), artifactName);
     }
 

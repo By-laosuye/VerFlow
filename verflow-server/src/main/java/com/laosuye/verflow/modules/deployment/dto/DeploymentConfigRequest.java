@@ -21,6 +21,8 @@ public record DeploymentConfigRequest(
         @NotEmpty(message = "至少选择一台发布主机") @Size(max = 20, message = "单个发布配置最多选择20台主机") List<Long> hostIds,
         @NotBlank(message = "发布方式不能为空") @Pattern(regexp = "^(SERIAL|PARALLEL)$", message = "发布方式仅支持SERIAL或PARALLEL") String deploymentMode,
         @NotNull(message = "最大并行数不能为空") @Min(value = 1, message = "最大并行数必须大于0") @Max(value = 20, message = "最大并行数不能超过20") Integer maxParallelism,
+        /** 是否需要备份：1-备份当前版本（默认），0-不备份并清理历史备份与临时目录。 */
+        @Min(value = 0, message = "备份开关只能为0或1") @Max(value = 1, message = "备份开关只能为0或1") Integer backupEnabled,
         @NotNull(message = "状态不能为空") @Min(value = 0, message = "状态只能为0或1") @Max(value = 1, message = "状态只能为0或1") Integer status,
         @Size(max = 500, message = "备注不能超过500个字符") String remark,
         /** 启动脚本维护方式：0-手工维护（默认），1-平台生成并在每次发布时覆盖。 */

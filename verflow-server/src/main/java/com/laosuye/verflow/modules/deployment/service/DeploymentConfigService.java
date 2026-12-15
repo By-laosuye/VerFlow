@@ -476,6 +476,7 @@ public class DeploymentConfigService {
         config.setDatabaseConfigId(request.databaseConfigId());
         config.setDeploymentMode(request.deploymentMode().trim());
         config.setMaxParallelism(request.maxParallelism());
+        config.setBackupEnabled(request.backupEnabled() == null ? 1 : request.backupEnabled());
         config.setStatus(request.status());
         config.setRemark(normalizeOptionalText(request.remark()));
         int scriptMode = request.scriptMode() == null ? 0 : request.scriptMode();
@@ -592,7 +593,8 @@ public class DeploymentConfigService {
         return new DeploymentConfigResponse(config.getId(), config.getConfigName(), config.getApplicationId(), application.getApplicationName(),
                 application.getApplicationType(), config.getEnvironmentId(), environment.getEnvironmentName(), config.getHostGroupId(),
                 config.getDatabaseConfigId(), databaseConfig == null ? null : databaseConfig.getConfigName(), hostGroup.getGroupName(),
-                countEnabledHosts(hostGroup.getId()), config.getDeploymentMode(), config.getMaxParallelism(), config.getStatus(), config.getRemark(), target, hosts, variables,
+                countEnabledHosts(hostGroup.getId()), config.getDeploymentMode(), config.getMaxParallelism(),
+                config.getBackupEnabled() == null ? 1 : config.getBackupEnabled(), config.getStatus(), config.getRemark(), target, hosts, variables,
                 config.getScriptMode() == null ? 0 : config.getScriptMode(), readScriptConfig(config.getScriptConfigJson()),
                 config.getStartScriptContent(), config.getStopScriptContent());
     }

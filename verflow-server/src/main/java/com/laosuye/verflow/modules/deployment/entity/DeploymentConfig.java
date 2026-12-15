@@ -40,6 +40,9 @@ public class DeploymentConfig extends BaseModel {
     /** 最大并行主机数。 */
     @TableField("max_parallelism")
     private Integer maxParallelism;
+    /** 是否需要备份：1-备份当前版本，0-不备份并清理历史备份与临时目录。 */
+    @TableField("backup_enabled")
+    private Integer backupEnabled;
     /** 配置状态：1-启用，0-停用。 */
     @TableField("status")
     private Integer status;

@@ -33,6 +33,8 @@ export interface DeploymentConfig {
   hosts: DeploymentConfigHost[]
   deploymentMode: DeploymentMode
   maxParallelism: number
+  /** 是否需要备份：1-备份，0-不备份并清理历史备份与临时目录。 */
+  backupEnabled: number
   status: number
   remark: string | null
   deploymentTargetSummary: string | null
@@ -93,6 +95,8 @@ export interface DeploymentConfigPayload {
   hostIds: number[]
   deploymentMode: DeploymentMode
   maxParallelism: number
+  /** 是否需要备份：1-备份，0-不备份并清理历史备份与临时目录。 */
+  backupEnabled: number
   status: number
   remark: string
   scriptMode: number
