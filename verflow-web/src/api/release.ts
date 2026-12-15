@@ -1,4 +1,5 @@
 import http, { getAccessToken } from '@/api/http'
+import { readSseStream } from '@/utils/sse'
 import type { PageResponse } from '@/api/application'
 
 interface ApiResponse<T> {
@@ -459,42 +460,14 @@ export async function streamReleaseExecution(
     { method: 'GET', headers, signal, cache: 'no-store' },
   )
   if (!response.ok) throw new Error(`实时连接失败（HTTP ${response.status}）`)
-  if (!response.body) throw new Error('当前浏览器不支持流式日志')
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder('utf-8')
-  let buffer = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let boundary = buffer.indexOf('\n\n')
-    while (boundary >= 0) {
-      dispatchStreamFrame(buffer.slice(0, boundary), handlers)
-      buffer = buffer.slice(boundary + 2)
-      boundary = buffer.indexOf('\n\n')
-    }
-  }
+  await readSseStream(response, {
+    onComment: () => handlers.onActivity?.(),
+    onFrame: (event, payload) => dispatchStreamEvent(event, payload, handlers),
+  })
 }
 
-/** 解析单个 SSE 事件帧并分发到对应回调。 */
-function dispatchStreamFrame(frame: string, handlers: ReleaseExecutionStreamHandlers): void {
-  let event = 'message'
-  const data: string[] = []
-  for (const line of frame.split('\n')) {
-    // 心跳注释不带数据，但同样说明连接还在，先记一次活动再跳过
-    if (line.startsWith(':')) {
-      handlers.onActivity?.()
-      continue
-    }
-    if (!line) continue
-    if (line.startsWith('event:')) {
-      event = line.slice(6).trim()
-    } else if (line.startsWith('data:')) {
-      data.push(line.slice(5).replace(/^ /, ''))
-    }
-  }
-  if (data.length === 0) return
-  const payload = data.join('\n')
+/** 按事件名分发到对应回调；单帧解析失败不影响后续日志继续推送。 */
+function dispatchStreamEvent(event: string, payload: string, handlers: ReleaseExecutionStreamHandlers): void {
   handlers.onActivity?.()
   try {
     if (event === 'progress') {

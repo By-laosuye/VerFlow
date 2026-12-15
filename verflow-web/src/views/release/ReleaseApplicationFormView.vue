@@ -7,6 +7,7 @@ import { ArrowLeft, Loading, QuestionFilled, WarningFilled } from '@element-plus
 import { getRequestErrorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { getTagKey, useTagViewStore } from '@/stores/tagView'
 import { useBreadcrumbBack } from '@/composables/useBreadcrumbBack'
 import { getBreadcrumbLabelKey } from '@/utils/breadcrumb'
 import { formatDateTime } from '@/utils/format'
@@ -43,6 +44,7 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const breadcrumbStore = useBreadcrumbStore()
+const tagStore = useTagViewStore()
 const { goBack: backToParent } = useBreadcrumbBack()
 const breadcrumbKey = getBreadcrumbLabelKey(route) ?? ''
 
@@ -659,6 +661,8 @@ async function confirmExecute(): Promise<void> {
   try {
     await executeReleaseApplication(targetId)
     ElMessage.success('已发起发布，正在跳转执行进度')
+    // 申请已提交执行，表单页不再需要停留：先关掉自身标签，避免标签栏留下一个已完成的“新建/编辑”页
+    tagStore.closeTag(getTagKey(route))
     void router.push({ name: 'release-application-execution', params: { id: targetId } })
   } catch (error) {
     ElMessage.error(getRequestErrorMessage(error,

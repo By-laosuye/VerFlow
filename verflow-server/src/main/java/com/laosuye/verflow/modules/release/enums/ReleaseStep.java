@@ -25,7 +25,7 @@ public enum ReleaseStep {
     HOST_PREPARE("HOST_PREPARE", "目标主机检查"),
     /** 备份当前版本:在目标主机的受控备份目录保留上一版本文件。 */
     BACKUP("BACKUP", "备份当前版本"),
-    /** 上传发布包:通过 SFTP 上传并按 SHA-256 与文件大小校验。 */
+    /** 上传发布包:通过 SSH 通道流式上传并按 SHA-256 与文件大小校验。 */
     UPLOAD_PACKAGE("UPLOAD_PACKAGE", "上传发布包"),
     /** 写入部署脚本:平台生成脚本模式下覆盖脚本目录中的 start.sh(内含先停后启),手工维护模式不展示该步骤。 */
     WRITE_SCRIPT("WRITE_SCRIPT", "写入部署脚本"),

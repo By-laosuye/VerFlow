@@ -25,6 +25,8 @@ import com.laosuye.verflow.modules.environment.entity.Environment;
 import com.laosuye.verflow.modules.environment.service.EnvironmentService;
 import com.laosuye.verflow.modules.host.entity.Host;
 import com.laosuye.verflow.modules.host.mapper.HostMapper;
+import com.laosuye.verflow.modules.message.enums.MessageBusinessType;
+import com.laosuye.verflow.modules.message.service.MessageCleanupService;
 import com.laosuye.verflow.modules.system.service.SysUserService;
 import com.laosuye.verflow.modules.release.dto.BranchInspectResponse;
 import com.laosuye.verflow.modules.release.dto.ReleaseApplicationBatchDeleteResult;
@@ -158,6 +160,9 @@ public class ReleaseApplicationService {
     /** 分支上下文查询服务,一次拉取同时提供最新提交与提交范围。 */
     @Autowired
     private BranchContextService branchContextService;
+    /** 消息清理服务,删除发布记录时一并清掉指向该记录的消息,避免消息中心留下死链。 */
+    @Autowired
+    private MessageCleanupService messageCleanupService;
 
     /**
      * 按应用、环境、状态分页查询发布申请。
@@ -582,9 +587,10 @@ public class ReleaseApplicationService {
     }
 
     /**
-     * 删除发布记录,并清理该记录产生的全部受控文件。
+     * 删除发布记录,并清理该记录产生的全部受控文件与消息。
      * 清理范围包括执行日志目录、上传包目录、在线打包任务及其制品;
      * 复用型发布包为其他申请共享,仅在确认无其他引用时删除,避免破坏历史发布的可追溯性。
+     * 消息中心里指向该记录的消息会一并逻辑删除,否则点开只能得到「记录不存在」。
      * 执行中的发布不允许删除,必须先取消并等待执行器收敛。
      *
      * @param id 发布申请主键
@@ -604,6 +610,11 @@ public class ReleaseApplicationService {
         deleteBuildTask(buildTask, application.getId());
         releaseApplicationHostMapper.delete(Wrappers.<ReleaseApplicationHost>lambdaQuery()
                 .eq(ReleaseApplicationHost::getReleaseApplicationId, id));
+        // 消息带业务主键,记录删除后点进去只会报不存在,这里一并清理;
+        // 数据库脚本失败消息的业务类型是 DB_SCRIPT,但主键与执行编号同样指向本次发布,需要一起清
+        messageCleanupService.deleteByBusiness(MessageBusinessType.RELEASE_APPLICATION, id,
+                application.getExecutionNo());
+        messageCleanupService.deleteByBusiness(MessageBusinessType.DB_SCRIPT, id, application.getExecutionNo());
         releaseApplicationMapper.deleteById(id);
         LOGGER.info("删除发布申请 releaseApplicationId={} executionNo={} packageSourceType={}", id,
                 application.getExecutionNo(), application.getPackageSourceType());

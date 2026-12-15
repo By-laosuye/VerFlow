@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Bell, Check, Delete, InfoFilled, Promotion, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getRequestErrorMessage } from '@/api/http'
 import {
@@ -367,6 +367,18 @@ onActivated(() => {
   void loadMessages()
   void messageStore.refreshUnreadCount()
 })
+
+/**
+ * 实时通道推来新消息时原地刷新列表，用户不必手动点刷新或切页。
+ * 页面在后台缓存时不刷新，避免白跑一次请求——切回时会由 onActivated 补上。
+ */
+watch(
+  () => messageStore.pushVersion,
+  () => {
+    if (router.currentRoute.value.name !== 'message-center') return
+    void loadMessages()
+  },
+)
 </script>
 
 <template>

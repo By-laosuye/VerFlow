@@ -20,6 +20,8 @@ import com.laosuye.verflow.modules.delivery.dto.BuildConfigResponse;
 import com.laosuye.verflow.modules.delivery.service.BuildConfigService;
 import com.laosuye.verflow.modules.environment.entity.Environment;
 import com.laosuye.verflow.modules.environment.service.EnvironmentService;
+import com.laosuye.verflow.modules.message.enums.MessageBusinessType;
+import com.laosuye.verflow.modules.message.service.MessageCleanupService;
 import com.laosuye.verflow.modules.system.service.GlobalConfigService;
 import com.laosuye.verflow.modules.system.service.SysUserService;
 import jakarta.annotation.Resource;
@@ -52,6 +54,8 @@ public class BuildTaskService {
     @Autowired private SysUserService sysUserService;
     /** 全局配置服务，创建任务时解析本次构建实际使用的 JDK。 */
     @Autowired private GlobalConfigService globalConfigService;
+    /** 消息清理服务，删除任务时同步清掉该任务的打包消息。 */
+    @Autowired private MessageCleanupService messageCleanupService;
 
     /** 创建独立任务及不可变快照，并在事务提交后加入异步队列。 */
     @Transactional(rollbackFor = Exception.class)
@@ -137,6 +141,8 @@ public class BuildTaskService {
         }
         buildArtifactService.deleteByTaskId(id);
         buildWorkspaceService.deleteTaskArtifactDirectory(task.getTaskNo());
+        // 打包消息按任务号记录,任务删除后消息会指向不存在的记录,需要一并清理
+        messageCleanupService.deleteByBusiness(MessageBusinessType.BUILD_TASK, null, task.getTaskNo());
         buildTaskMapper.deleteById(id);
     }
     private boolean hasActiveTask(Long applicationId) { Long count = buildTaskMapper.selectCount(Wrappers.<BuildTask>lambdaQuery().eq(BuildTask::getApplicationId, applicationId).in(BuildTask::getStatus, "待排队", "执行中")); return count != null && count > 0; }

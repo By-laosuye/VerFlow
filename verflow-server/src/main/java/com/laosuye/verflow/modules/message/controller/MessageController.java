@@ -2,14 +2,18 @@ package com.laosuye.verflow.modules.message.controller;
 
 import com.laosuye.verflow.common.api.ApiResponse;
 import com.laosuye.verflow.common.api.PageResponse;
+import com.laosuye.verflow.common.support.CurrentUserProvider;
 import com.laosuye.verflow.modules.message.dto.MessageDetailResponse;
 import com.laosuye.verflow.modules.message.dto.MessageListItem;
 import com.laosuye.verflow.modules.message.dto.MessageReadAllResponse;
 import com.laosuye.verflow.modules.message.dto.MessageUnreadCountResponse;
 import com.laosuye.verflow.modules.message.service.MessageQueryService;
+import com.laosuye.verflow.modules.message.service.MessageStreamService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * 站内消息中心接口。
@@ -33,6 +38,25 @@ public class MessageController {
 
     @Autowired
     private MessageQueryService messageQueryService;
+
+    @Autowired
+    private MessageStreamService messageStreamService;
+
+    @Autowired
+    private CurrentUserProvider currentUserProvider;
+
+    /**
+     * 实时推送当前用户的新消息。
+     * 事件类型：ready 通道就绪、message 一条新消息（结构与列表项一致）；
+     * 前端断线后按退避重连，重连成功时重新拉取未读数补齐断线期间的消息。
+     */
+    @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(HttpServletResponse response) {
+        // 关闭反向代理缓冲，保证消息写入后即时到达浏览器
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
+        return messageStreamService.open(currentUserProvider.getCurrentUserId());
+    }
 
     /** 分页查询当前用户的消息，默认只看未读。 */
     @GetMapping

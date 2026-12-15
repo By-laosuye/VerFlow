@@ -22,6 +22,11 @@ export const useMessageStore = defineStore('message', {
     baselineReady: false,
     /** 轮询防重入标记：页面切回可见时可能与定时器同时触发。 */
     polling: false,
+    /**
+     * 实时推送版本号，每收到一条推送自增。
+     * 列表页据此判断是否需要在原地刷新，而不必监听整份未读计数（已读操作也会改它）。
+     */
+    pushVersion: 0,
   }),
   actions: {
     /**
@@ -75,6 +80,26 @@ export const useMessageStore = defineStore('message', {
       }
     },
 
+    /**
+     * 接收实时推送的消息，返回本次需要提示的新增项。
+     *
+     * 推送同样要推进高水位线：断线重连后会按高水位线补齐，已推送过的消息不会被重复弹窗。
+     * 未读数做本地递增而不是整取，实时通道下不必为每条消息回查一次统计接口；
+     * 与补齐请求并发时可能短暂差一条，下一次推送到达即自我修正。
+     */
+    acceptPushed(items: MessageListItem[]): MessageListItem[] {
+      if (items.length === 0) return []
+      const fresh = items.filter(item => item.id > this.seenMaxId)
+      for (const item of items) {
+        if (item.id > this.seenMaxId) this.seenMaxId = item.id
+      }
+      this.unreadCount += fresh.length
+      // 只有真正新增的消息才推进版本号，重连补齐时已提示过的不会再触发列表刷新
+      if (fresh.length > 0) this.pushVersion += 1
+      // 推送时间与创建时间同序，升序返回与用户感知的产生顺序一致
+      return fresh.sort((left, right) => left.id - right.id)
+    },
+
     /** 本地先行扣减未读数，避免标记已读后红点还要等一次请求才更新。 */
     decreaseUnread(count = 1): void {
       this.unreadCount = Math.max(0, this.unreadCount - count)
@@ -87,6 +112,7 @@ export const useMessageStore = defineStore('message', {
       this.seenMaxId = 0
       this.baselineReady = false
       this.polling = false
+      this.pushVersion = 0
     },
   },
 })

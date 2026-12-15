@@ -13,7 +13,7 @@ public enum ReleaseHostStep {
     HOST_PRECHECK("HOST_PRECHECK", "主机执行前检查"),
     /** 备份当前版本:在受控备份目录保留上一版本文件或资源目录。 */
     BACKUP("BACKUP", "备份当前版本"),
-    /** 上传发布包:通过 SFTP 写入受控上传目录并校验 SHA-256。 */
+    /** 上传发布包:通过 SSH 通道写入受控上传目录并校验 SHA-256。 */
     UPLOAD("UPLOAD", "上传发布包"),
     /** 写入部署脚本:平台生成模式下覆盖脚本目录中的 start.sh(内含先停后启),手工维护模式跳过。 */
     WRITE_SCRIPT("WRITE_SCRIPT", "写入部署脚本"),

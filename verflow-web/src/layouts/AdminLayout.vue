@@ -7,6 +7,7 @@ import { MENU_GROUP_ENTRIES, STANDALONE_ENTRIES } from '@/config/menu'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import TagView from '@/components/TagView.vue'
 import { useMessageNotifier } from '@/composables/useMessageNotifier'
+import { useMessageStream } from '@/composables/useMessageStream'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
@@ -26,7 +27,10 @@ const breadcrumbStore = useBreadcrumbStore()
 const tagStore = useTagViewStore()
 const messageStore = useMessageStore()
 
-/** 消息轮询间隔：半分钟足以在后端产生终态后及时提醒，也不给后端带来明显压力。 */
+/**
+ * 消息轮询兜底间隔。
+ * 实时通道正常时不轮询；通道断开或浏览器拦截长连接时才启用，半分钟足够及时。
+ */
 const MESSAGE_POLL_INTERVAL = 30_000
 let messageTimer: number | undefined
 
@@ -38,23 +42,55 @@ async function pollMessages(): Promise<void> {
   notifyNewMessages(fresh)
 }
 
-/** 切回标签页时立即拉一次，既避免红点停留旧值，也把隐藏期间积压的提醒补发出来。 */
-function handleVisibilityChange(): void {
-  if (document.visibilityState === 'visible') {
+/** 启用轮询兜底，重复调用不会叠加多个定时器。 */
+function startPolling(): void {
+  if (messageTimer) return
+  messageTimer = window.setInterval(() => {
     void pollMessages()
+  }, MESSAGE_POLL_INTERVAL)
+}
+
+/** 停掉轮询兜底，实时通道接管后不再产生无谓请求。 */
+function stopPolling(): void {
+  if (messageTimer) {
+    window.clearInterval(messageTimer)
+    messageTimer = undefined
   }
+}
+
+/** 实时通道：就绪后停轮询，断开期间自动恢复轮询并退避重连。 */
+const {
+  connected: messageStreamConnected,
+  reconnect: reconnectMessageStream,
+  disconnect: disconnectMessageStream,
+} = useMessageStream({
+  onChannelChange: channelReady => {
+    if (channelReady) stopPolling()
+    else startPolling()
+  },
+  onItems: notifyNewMessages,
+})
+
+/**
+ * 切回标签页时立即拉一次，既避免红点停留旧值，也把隐藏期间积压的提醒补发出来。
+ * 后台期间重连定时器会被浏览器降频，通道仍是断开状态时立刻重试一次，不必再等退避时间。
+ */
+function handleVisibilityChange(): void {
+  if (document.visibilityState !== 'visible') return
+  void pollMessages()
+  if (!messageStreamConnected.value) reconnectMessageStream()
 }
 
 onMounted(() => {
   void pollMessages()
-  messageTimer = window.setInterval(() => {
-    void pollMessages()
-  }, MESSAGE_POLL_INTERVAL)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  // 实时通道不可用时由轮询兜底，避免通道一直被拦截导致消息完全不动
+  startPolling()
 })
 
 onBeforeUnmount(() => {
-  if (messageTimer) window.clearInterval(messageTimer)
+  stopPolling()
+  disconnectMessageStream()
   document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
@@ -105,6 +141,8 @@ async function logout(): Promise<void> {
   try {
     breadcrumbStore.clearAll()
     tagStore.clearAll()
+    // 先断实时通道再清状态：否则登出瞬间到达的推送会写进下一个账号的红点
+    disconnectMessageStream()
     messageStore.reset()
     await authStore.logout()
     await router.replace({ name: 'login' })

@@ -12,6 +12,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,8 +59,8 @@ public class ReleaseHostDeployService {
     private static final Duration COMMAND_TIMEOUT = Duration.ofMinutes(10);
     /** 目录检查、短命令超时。 */
     private static final Duration SHORT_COMMAND_TIMEOUT = Duration.ofSeconds(60);
-    /** SFTP 单次读写缓冲区大小。 */
-    private static final int SFTP_BUFFER_SIZE = 32 * 1024;
+    /** 上传分块缓冲区大小,64KB 减少读写次数,配合 SSH 通道流控可以跑满可用带宽。 */
+    private static final int UPLOAD_BUFFER_SIZE = 64 * 1024;
     /** 单条命令输出写入日志的最大长度,避免超长单行淹没日志。 */
     private static final int MAX_LOG_LINE_LENGTH = 1200;
     /** 日志中记录命令文本的最大长度。 */
@@ -714,33 +715,55 @@ public class ReleaseHostDeployService {
         context.append(step, "已跳过：" + reason);
     }
 
-    /** 通过 SFTP 将本地发布包写入远端临时文件,并按百分比输出上传进度。 */
+    /**
+     * 通过 SSH exec 通道把本地发布包流式写入远端文件。
+     * 这里不使用 SFTP 逐块写入:SFTP 同步 API 每写 32KB 就要等一次请求响应,
+     * 遇到高时延或 Nagle 合并时吞吐会掉到几百 KB/s;exec 通道走 SSH 自身的流控窗口,
+     * 连续写入可接近 scp 的速度,且不额外依赖远端工具,只需要登录 shell 支持重定向。
+     * 写入结果通过 cat 的退出码判定,失败时把远端错误输出带进日志。
+     */
     private void uploadFile(ClientSession session, Path source, String remotePath, HostDeployContext context)
             throws IOException {
         long total = Files.size(source);
         long startedAt = System.currentTimeMillis();
         int lastReportedPercent = -10;
-        try (SftpClient sftp = SftpClientFactory.instance().createSftpClient(session);
-                InputStream input = Files.newInputStream(source);
-                SftpClient.CloseableHandle handle = sftp.open(remotePath, Set.of(SftpClient.OpenMode.Write,
-                        SftpClient.OpenMode.Create, SftpClient.OpenMode.Truncate))) {
-            byte[] buffer = new byte[SFTP_BUFFER_SIZE];
+        ByteArrayOutputStream errBuffer = new ByteArrayOutputStream();
+        try (ClientChannel channel = session.createExecChannel("cat > " + quote(remotePath))) {
+            channel.setOut(new ByteArrayOutputStream());
+            channel.setErr(errBuffer);
+            channel.open().verify(CONNECT_TIMEOUT);
             long position = 0;
-            int length;
-            while ((length = input.read(buffer)) >= 0) {
-                if (length == 0) continue;
-                sftp.write(handle, position, buffer, 0, length);
-                position += length;
-                int percent = total <= 0 ? 100 : (int) (position * 100 / total);
-                if (percent >= lastReportedPercent + 10 || position == total) {
-                    context.append(ReleaseHostStep.UPLOAD, "SFTP 上传进度 " + percent + "%（" + bytes(position) + " / "
-                            + bytes(total) + "）");
-                    lastReportedPercent = percent;
+            try (InputStream input = Files.newInputStream(source);
+                    OutputStream output = channel.getInvertedIn()) {
+                byte[] buffer = new byte[UPLOAD_BUFFER_SIZE];
+                int length;
+                while ((length = input.read(buffer)) >= 0) {
+                    if (length == 0) continue;
+                    output.write(buffer, 0, length);
+                    position += length;
+                    int percent = total <= 0 ? 100 : (int) (position * 100 / total);
+                    if (percent >= lastReportedPercent + 10 || position == total) {
+                        context.append(ReleaseHostStep.UPLOAD, "上传进度 " + percent + "%（" + bytes(position) + " / "
+                                + bytes(total) + "）");
+                        lastReportedPercent = percent;
+                    }
                 }
+                // 关闭写入流即向远端发送 EOF,cat 才会结束并把内容落盘
+                output.flush();
+            }
+            Set<ClientChannelEvent> events = channel.waitFor(Set.of(ClientChannelEvent.CLOSED),
+                    COMMAND_TIMEOUT.toMillis());
+            if (!events.contains(ClientChannelEvent.CLOSED)) {
+                throw new IllegalStateException("上传发布包超时，远端未在 " + COMMAND_TIMEOUT.toMinutes() + " 分钟内接收完成");
+            }
+            Integer exitStatus = channel.getExitStatus();
+            if (exitStatus == null || exitStatus != 0) {
+                String detail = errBuffer.toString(StandardCharsets.UTF_8).trim();
+                throw new IllegalStateException("远端写入发布包失败" + (detail.isEmpty() ? "" : "：" + detail));
             }
         }
         long elapsedMillis = Math.max(1L, System.currentTimeMillis() - startedAt);
-        context.append(ReleaseHostStep.UPLOAD, "SFTP 上传结束，耗时 " + seconds(elapsedMillis) + " 秒，平均速度 "
+        context.append(ReleaseHostStep.UPLOAD, "上传结束，耗时 " + seconds(elapsedMillis) + " 秒，平均速度 "
                 + bytes(total * 1000 / elapsedMillis) + "/s");
     }
 

@@ -1,4 +1,5 @@
-import http, { SILENT_LOADING_HEADER } from '@/api/http'
+import http, { getAccessToken, SILENT_LOADING_HEADER } from '@/api/http'
+import { readSseStream } from '@/utils/sse'
 
 /**
  * 站内消息中心接口封装。
@@ -112,6 +113,54 @@ export async function fetchUnreadPreview(limit = 10): Promise<PageResponse<Messa
     headers: { [SILENT_LOADING_HEADER]: 'true' },
   })
   return response.data.data
+}
+
+/** 实时推送连接的回调集合。 */
+export interface MessageStreamHandlers {
+  /** 收到任意事件或心跳，用于确认连接可用。 */
+  onActivity?: () => void
+  /** 通道就绪，可以停掉轮询兜底。 */
+  onReady: () => void
+  /** 收到一条新消息，结构与列表项一致。 */
+  onMessage: (item: MessageListItem) => void
+}
+
+/**
+ * 订阅当前用户的实时消息流。
+ *
+ * 服务端推送的事件：ready 通道就绪、message 一条新消息；心跳是注释行，不产生业务事件。
+ * 本函数在服务端结束响应或网络中断时返回/抛出，重连与退避由调用方控制。
+ *
+ * @param handlers 事件回调
+ * @param signal 中止信号，页面卸载或登出时用于断开连接
+ */
+export async function streamMessages(handlers: MessageStreamHandlers, signal: AbortSignal): Promise<void> {
+  const token = getAccessToken()
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const response = await fetch('/verflow/api/messages/stream', {
+    method: 'GET',
+    headers,
+    signal,
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new Error(`消息通道连接失败（HTTP ${response.status}）`)
+  await readSseStream(response, {
+    onComment: () => handlers.onActivity?.(),
+    onFrame: (event, data) => {
+      handlers.onActivity?.()
+      if (event === 'ready') {
+        handlers.onReady()
+        return
+      }
+      if (event !== 'message') return
+      try {
+        handlers.onMessage(JSON.parse(data) as MessageListItem)
+      } catch {
+        // 单帧格式异常不能拖垮整条连接，丢这一条即可
+      }
+    },
+  })
 }
 
 /** 查询单条消息详情。 */
