@@ -392,13 +392,28 @@ public class ReleaseHostDeployService {
                 executeChecked(session, context, "unzip -q -o " + quote(plan.remotePackagePath()) + " -d "
                         + quote(plan.unpackPath()), COMMAND_TIMEOUT, "解压 ZIP 发布包失败");
                 context.append(ReleaseHostStep.REPLACE_PACKAGE, "解压完成，开始替换资源目录 " + plan.targetPath());
-                executeChecked(session, context, "rm -rf " + quote(plan.targetPath()), COMMAND_TIMEOUT,
+                // 手工压缩整个文件夹时,包内顶层目录会与资源目录同名而叠加;同名才剥层,避免误剥正常包结构
+                String topDirectory = ZipLayoutInspector.inspect(context.packageFile.file());
+                String targetPath = plan.targetPath();
+                String targetDirectoryName = targetPath.substring(targetPath.lastIndexOf('/') + 1);
+                boolean stripTopDirectory = !topDirectory.isEmpty() && topDirectory.equals(targetDirectoryName);
+                String sourcePath = stripTopDirectory ? plan.unpackPath() + "/" + topDirectory : plan.unpackPath();
+                if (stripTopDirectory) {
+                    context.append(ReleaseHostStep.REPLACE_PACKAGE,
+                            "检测到包内顶层目录 " + topDirectory + " 与资源目录同名，已自动剥除该层");
+                }
+                executeChecked(session, context, "rm -rf " + quote(targetPath), COMMAND_TIMEOUT,
                         "删除旧资源目录失败");
-                executeChecked(session, context, "mkdir -p " + quote(parentOf(plan.targetPath())),
+                executeChecked(session, context, "mkdir -p " + quote(parentOf(targetPath)),
                         SHORT_COMMAND_TIMEOUT, "创建资源目录父目录失败");
-                executeChecked(session, context, "mv " + quote(plan.unpackPath()) + " " + quote(plan.targetPath()),
+                executeChecked(session, context, "mv " + quote(sourcePath) + " " + quote(targetPath),
                         COMMAND_TIMEOUT, "替换资源目录失败");
-                context.append(ReleaseHostStep.REPLACE_PACKAGE, "资源目录已替换：" + plan.targetPath());
+                if (stripTopDirectory) {
+                    // 剥层后解压根目录只剩元数据残留,清理掉避免占用临时目录
+                    executeChecked(session, context, "rm -rf " + quote(plan.unpackPath()), SHORT_COMMAND_TIMEOUT,
+                            "清理远端解压目录失败");
+                }
+                context.append(ReleaseHostStep.REPLACE_PACKAGE, "资源目录已替换：" + targetPath);
                 CommandResult count = execute(session, context,
                         "find " + quote(plan.targetPath()) + " -type f 2>/dev/null | wc -l", SHORT_COMMAND_TIMEOUT);
                 if (count.exitCode() == 0 && !count.output().isBlank()) {
