@@ -29,9 +29,12 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(restAuthenticationEntryPoint))
                 .authorizeHttpRequests(authorize -> authorize
-                        // SSE 推送在异步派发阶段不会重新携带 SecurityContext，首次请求已完成认证
-                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/api/health", "/api/auth/login")
+                        // SSE 推送在异步派发阶段不会重新携带 SecurityContext，首次请求已完成认证。
+                        // 统一错误响应 forward 到 /error 时是 FORWARD 派发，同样无 SecurityContext，需要一并放行，
+                        // 否则一次正常的 SSE 断连会放大成 Access Denied 刷屏。
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR,
+                                DispatcherType.FORWARD).permitAll()
+                        .requestMatchers("/api/health", "/api/auth/login", "/error")
                         .permitAll()
                         .anyRequest().authenticated())
                 .httpBasic(httpBasic -> httpBasic.disable())

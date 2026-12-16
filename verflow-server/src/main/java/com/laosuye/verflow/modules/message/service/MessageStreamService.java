@@ -80,12 +80,20 @@ public class MessageStreamService {
         // 0 表示不设置容器级超时，连接由前端在心跳丢失或页面关闭时主动断开
         SseEmitter emitter = new SseEmitter(0L);
         StreamConnection connection = new StreamConnection(userId, emitter);
-        emitter.onCompletion(() -> remove(connection));
+        // 客户端断开时容器触发这些回调：先标记关闭，心跳/推送据此跳过，避免继续向死连接写入
+        emitter.onCompletion(() -> {
+            connection.close();
+            remove(connection);
+        });
         emitter.onTimeout(() -> {
+            connection.close();
             remove(connection);
             connection.complete();
         });
-        emitter.onError(throwable -> remove(connection));
+        emitter.onError(throwable -> {
+            connection.close();
+            remove(connection);
+        });
         connections.computeIfAbsent(userId, key -> ConcurrentHashMap.newKeySet()).add(connection);
         // 首帧只表示通道就绪，不带业务数据；发送失败说明连接已不可用，直接清理
         if (!connection.send("ready", "{\"connected\":true}")) {
@@ -120,8 +128,9 @@ public class MessageStreamService {
             }
             for (StreamConnection connection : userConnections) {
                 // 发送失败说明该连接已断开，移除并结束，避免继续占用引用
-                if (!connection.send("message", payload)) {
+                if (connection.isClosed() || !connection.send("message", payload)) {
                     remove(connection);
+                    connection.close();
                     connection.complete();
                 }
             }
@@ -132,13 +141,15 @@ public class MessageStreamService {
     private void heartbeat() {
         try {
             connections.values().forEach(userConnections -> userConnections.forEach(connection -> {
-                if (!connection.comment("ping")) {
+                if (connection.isClosed() || !connection.comment("ping")) {
                     remove(connection);
+                    connection.close();
                     connection.complete();
                 }
             }));
-        } catch (RuntimeException exception) {
-            // 心跳线程不能因为一次异常就停掉，否则后续连接会因无数据被代理断开
+        } catch (Exception exception) {
+            // 心跳线程不能因为一次异常就停掉：SseEmitter.send 的实际写入发生在异步派发阶段，
+            // 客户端断开时的 IOException 可能在任意位置抛出，统一在此吞掉，绝不让其冒泡到异常处理链。
             LOGGER.warn("消息事件流心跳发送异常 reason={}", exception.getMessage());
         }
     }
@@ -186,10 +197,22 @@ public class MessageStreamService {
 
         private final Long userId;
         private final SseEmitter emitter;
+        /** 连接是否已关闭，关闭后心跳与推送直接跳过，不再向死连接写入。 */
+        private volatile boolean closed = false;
 
         private StreamConnection(Long userId, SseEmitter emitter) {
             this.userId = userId;
             this.emitter = emitter;
+        }
+
+        /** 标记连接已关闭，供心跳与推送提前判断。 */
+        private void close() {
+            this.closed = true;
+        }
+
+        /** 连接是否已关闭。 */
+        private boolean isClosed() {
+            return closed;
         }
 
         /** 发送一个具名事件，返回 false 表示连接已不可写。 */
@@ -218,6 +241,7 @@ public class MessageStreamService {
 
         /** 结束连接；连接已被容器关闭时会抛错，这里全部吞掉。 */
         private void complete() {
+            this.closed = true;
             try {
                 emitter.complete();
             } catch (RuntimeException ignored) {

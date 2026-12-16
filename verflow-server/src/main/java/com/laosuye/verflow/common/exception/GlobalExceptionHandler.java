@@ -1,11 +1,13 @@
 package com.laosuye.verflow.common.exception;
 
 import com.laosuye.verflow.common.api.ApiResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -97,7 +99,18 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    public ApiResponse<Void> handleUnexpectedException(Exception exception, HttpServletRequest request) {
+    public ApiResponse<Void> handleUnexpectedException(Exception exception, HttpServletRequest request,
+            HttpServletResponse response) {
+        // SSE 长连接断线时响应已提交且内容类型为 text/event-stream，无法用统一 ApiResponse 回写。
+        // 若强行返回 JSON，会触发 No converter for ApiResponse with preset Content-Type 'text/event-stream'，
+        // 进而 forward 到 /error 被安全链拦截，把一次正常断连放大成一串 ERROR 堆栈。这里只记日志，不再回写。
+        String contentType = response.getContentType();
+        boolean eventStream = contentType != null && contentType.startsWith(MediaType.TEXT_EVENT_STREAM_VALUE);
+        if (response.isCommitted() || eventStream) {
+            LOGGER.warn("事件流或已提交响应发生异常，跳过统一错误响应 method={} path={} reason={}",
+                    request.getMethod(), request.getRequestURI(), exception.getMessage());
+            return null;
+        }
         // 服务端保留完整堆栈，前端仅获取通用错误，避免敏感信息泄露。
         LOGGER.error("系统发生未处理异常 method={} path={}",
                 request.getMethod(), request.getRequestURI(), exception);
