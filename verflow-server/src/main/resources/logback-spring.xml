@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <!-- 复用 Spring Boot 默认变量（日志格式、字符编码、框架 logger 级别） -->
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <!--
+      访问日志专用 appender：时间 / 级别 / traceId / 消息。
+      不输出线程名与 logger 名，让面板里一行就能看全 method path status 耗时 user ip。
+      traceId 由 RequestLogFilter 写入 MDC，与业务日志串成同一条链路。
+    -->
+    <appender name="ACCESS" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%X{traceId}] %msg%n</pattern>
+            <charset>${CONSOLE_LOG_CHARSET}</charset>
+        </encoder>
+    </appender>
+
+    <!-- 访问日志只走 ACCESS appender，不冒泡到 root，避免控制台出现两条重复的访问日志 -->
+    <logger name="com.laosuye.verflow.config.RequestLogFilter" level="INFO" additivity="false">
+        <appender-ref ref="ACCESS"/>
+    </logger>
+
+    <!-- 其余日志保持 Spring Boot 默认控制台输出（application.yml 的 logging.pattern.console 生效） -->
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <!-- 生产环境：文件日志仍按 application-prod.yml 的 rolling policy 输出，访问日志也写入文件 -->
+    <springProfile name="prod">
+        <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+        <logger name="com.laosuye.verflow.config.RequestLogFilter" level="INFO" additivity="false">
+            <appender-ref ref="ACCESS"/>
+            <appender-ref ref="FILE"/>
+        </logger>
+        <root level="INFO">
+            <appender-ref ref="FILE"/>
+        </root>
+    </springProfile>
+
+    <!-- 开发/默认环境：其余日志输出到控制台 -->
+    <springProfile name="!prod">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+</configuration>

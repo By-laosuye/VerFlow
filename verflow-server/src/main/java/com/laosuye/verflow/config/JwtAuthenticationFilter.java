@@ -74,6 +74,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             AuthenticatedUser currentUser = new AuthenticatedUser(
                     tokenClaims.userId(), tokenClaims.jti(), tokenClaims.displayName());
             request.setAttribute(RequestLogFilter.CURRENT_USER_ID_ATTRIBUTE, tokenClaims.userId());
+            request.setAttribute(RequestLogFilter.CURRENT_USER_NAME_ATTRIBUTE, tokenClaims.displayName());
             UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                     currentUser,
                     null,

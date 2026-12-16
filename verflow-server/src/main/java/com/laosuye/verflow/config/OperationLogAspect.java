@@ -4,7 +4,7 @@ import com.laosuye.verflow.common.annotation.OperationLog;
 import com.laosuye.verflow.common.api.ApiResponse;
 import com.laosuye.verflow.common.enums.OperationType;
 import com.laosuye.verflow.common.support.CurrentUserProvider;
-import com.laosuye.verflow.common.support.LogTextSanitizer;
+import com.laosuye.verflow.common.support.ClientIpResolver;
 import com.laosuye.verflow.common.support.OperationLogSanitizer;
 import com.laosuye.verflow.modules.system.entity.SysOperationLog;
 import com.laosuye.verflow.modules.system.service.OperationLogService;
@@ -159,22 +159,8 @@ public class OperationLogAspect {
         return new RequestContext(
                 OperationLogSanitizer.truncate(request.getRequestURI(), 255),
                 OperationLogSanitizer.truncate(request.getMethod(), 8),
-                OperationLogSanitizer.truncate(resolveIp(request), 64),
+                OperationLogSanitizer.truncate(ClientIpResolver.resolve(request), 64),
                 MDC.get("traceId"));
-    }
-
-    /** 客户端 IP：优先反向代理头，再取直连地址，统一剥离控制字符。 */
-    private String resolveIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return LogTextSanitizer.sanitize(forwarded.split(",")[0].trim());
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return LogTextSanitizer.sanitize(realIp.trim());
-        }
-        String remote = request.getRemoteAddr();
-        return remote == null ? null : LogTextSanitizer.sanitize(remote);
     }
 
     /** 构建请求体摘要：路径参数、请求体与文件元信息，统一交给脱敏工具处理。 */
