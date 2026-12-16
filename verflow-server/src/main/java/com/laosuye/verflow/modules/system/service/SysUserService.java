@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.laosuye.verflow.common.api.PageResponse;
 import com.laosuye.verflow.common.support.CurrentUserProvider;
+import com.laosuye.verflow.modules.system.dto.ChangePasswordRequest;
 import com.laosuye.verflow.modules.system.dto.SysUserCreateRequest;
 import com.laosuye.verflow.modules.system.dto.SysUserPasswordRequest;
 import com.laosuye.verflow.modules.system.dto.SysUserResponse;
@@ -131,6 +132,28 @@ public class SysUserService {
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         sysUserMapper.updateById(user);
         LOGGER.info("重置用户密码 userId={}", id);
+    }
+
+    /**
+     * 修改本人密码：先用 BCrypt 校验当前密码，再保存新密码哈希。
+     * 仅作用于传入的当前登录用户，接口层不接收可指定他人的用户主键。
+     *
+     * @param userId  当前登录用户主键
+     * @param request 当前密码与新密码
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(Long userId, ChangePasswordRequest request) {
+        SysUser user = getRequired(userId);
+        if (!passwordEncoder.matches(request.oldPassword(), user.getPasswordHash())) {
+            throw new IllegalArgumentException("当前密码不正确");
+        }
+        if (request.oldPassword().equals(request.newPassword())) {
+            throw new IllegalArgumentException("新密码不能与当前密码相同");
+        }
+        // 用实体更新而非 update(null, wrapper)，保证自动填充更新人与更新时间。
+        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        sysUserMapper.updateById(user);
+        LOGGER.info("修改本人密码 userId={}", userId);
     }
 
     /** 逻辑删除用户。禁止删除当前登录账号，禁止删除最后一个启用账号。 */

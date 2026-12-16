@@ -63,12 +63,13 @@ function appendQuestionFilledIcon(container: HTMLElement): void {
   container.append(svg)
 }
 
-/** 将字段标签转为可悬浮查看说明的问号图标，全局配置页面明确排除。 */
+/** 将字段标签转为可悬浮查看说明的问号图标；全局配置页及显式声明免帮助的表单排除。 */
 function appendFieldHelp(root: ParentNode): void {
   if (!(root instanceof Element || root instanceof DocumentFragment)) return
   root.querySelectorAll<HTMLElement>('.el-form-item__label').forEach((label) => {
     if (
       label.closest('.global-config-page') ||
+      label.closest('.no-field-help') ||
       label.querySelector('.field-help, .form-label-help-icon')
     ) {
       return

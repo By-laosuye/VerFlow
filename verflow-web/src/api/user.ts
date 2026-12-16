@@ -61,6 +61,11 @@ export async function resetUserPassword(id: number, password: string): Promise<v
   await http.put(`/users/${id}/password`, { password })
 }
 
+/** 修改本人密码。 */
+export async function changeMyPassword(oldPassword: string, newPassword: string): Promise<void> {
+  await http.put('/users/me/password', { oldPassword, newPassword })
+}
+
 /** 逻辑删除用户。 */
 export async function removeUser(id: number): Promise<void> {
   await http.delete(`/users/${id}`)

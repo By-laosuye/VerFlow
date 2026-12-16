@@ -311,6 +311,15 @@ export async function rollbackReleaseApplication(id: number): Promise<ReleaseApp
 }
 
 /**
+ * 重试失败或超时的发布:后端按原快照生成一条新的待执行记录并沿用可复用发布包。
+ * 返回新建的申请,调用方随后发起执行即可。
+ */
+export async function retryReleaseApplication(id: number): Promise<ReleaseApplication> {
+  const response = await http.post<ApiResponse<ReleaseApplication>>(`/release-applications/${id}/retry`)
+  return response.data.data
+}
+
+/**
  * 查询发布执行进度。
  * @param silent 轮询调用时传 true,跳过全局加载遮罩
  */

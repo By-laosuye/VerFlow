@@ -155,6 +155,17 @@ public class ReleaseApplicationController {
         return ApiResponse.success(releaseApplicationService.rollback(id));
     }
 
+    /**
+     * 重试失败或超时的发布记录:按原快照生成一条新的待执行记录并返回,
+     * 由前端随后调用执行接口启动,复用执行页与实时日志。
+     */
+    @PostMapping("/{id}/retry")
+    @OperationLog(module = "发布管理", type = OperationType.EXECUTE, desc = "重试发布",
+            targetType = "ReleaseApplication", targetId = "#id")
+    public ApiResponse<ReleaseApplicationResponse> retry(@PathVariable Long id) {
+        return ApiResponse.success(releaseApplicationService.retry(id));
+    }
+
     /** 查询发布执行进度、步骤与主机状态。 */
     @GetMapping("/{id}/execution")
     public ApiResponse<ReleaseExecutionResponse> execution(@PathVariable Long id) {

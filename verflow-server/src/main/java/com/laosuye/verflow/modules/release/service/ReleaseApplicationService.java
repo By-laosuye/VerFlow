@@ -488,18 +488,73 @@ public class ReleaseApplicationService {
                 .toList(), sysUserService.resolveName(application.getCreateUserId()));
     }
 
-    /** 同一应用与环境存在执行中的发布时拒绝回滚,与手工发起执行的互斥规则保持一致。 */
+    /**
+     * 重试一条失败或超时的发布:按原快照生成一条新的待执行记录,由调用方随后发起执行。
+     * 包来源按原记录是否已成功归档包分流:能复用则转 HISTORY 避免重复拉取代码打包,
+     * 打包阶段失败无包时保留 ONLINE_BUILD 重建。原记录不被修改,审计链保持完整。
+     *
+     * @param id 失败或超时的发布申请主键
+     * @return 新建的待执行发布申请
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ReleaseApplicationResponse retry(Long id) {
+        ReleaseApplication target = releaseApplicationMapper.selectById(id);
+        if (target == null) {
+            throw new IllegalArgumentException("发布申请不存在或已删除");
+        }
+        boolean retryable = ReleaseStatus.FAILED.getValue().equals(target.getStatus())
+                || ReleaseStatus.TIMEOUT.getValue().equals(target.getStatus());
+        if (!retryable) {
+            throw new IllegalStateException("仅失败或超时的发布记录可以重试，当前状态："
+                    + ReleaseStatus.labelOf(target.getStatus()));
+        }
+        Environment environment = environmentService.getRequiredEnvironment(target.getEnvironmentId());
+        if (!Integer.valueOf(1).equals(environment.getStatus())) {
+            throw new IllegalArgumentException("目标环境已停用，无法重试");
+        }
+        List<ReleaseApplicationHost> hostSnapshots = releaseApplicationHostMapper.selectList(
+                Wrappers.<ReleaseApplicationHost>lambdaQuery()
+                        .eq(ReleaseApplicationHost::getReleaseApplicationId, id)
+                        .orderByAsc(ReleaseApplicationHost::getSortOrder));
+        requireRollbackHosts(hostSnapshots);
+        ensureNoRunningRelease(target);
+
+        boolean reusePackage = canReusePackage(target);
+        ReleaseApplication application = insertRetryApplication(target, hostSnapshots, reusePackage);
+        LOGGER.info("重试发布 releaseApplicationId={} versionNo={} targetReleaseApplicationId={} "
+                        + "targetVersionNo={} reusePackage={} hostCount={}", application.getId(),
+                application.getVersionNo(), target.getId(), target.getVersionNo(), reusePackage, hostSnapshots.size());
+        return toResponse(application, hostSnapshots.stream()
+                .map(host -> new ReleaseHostSnapshotResponse(host.getHostId(), host.getHostName(),
+                        host.getHostAddress(), host.getSshPort()))
+                .toList(), sysUserService.resolveName(application.getCreateUserId()));
+    }
+
+    /**
+     * 判断失败记录是否已成功归档可复用的发布包。
+     * 仅当记录回写了包路径、SHA-256 且受控文件仍存在时返回 true；打包阶段失败的记录包路径为空，返回 false。
+     * SHA-256 一致性由执行阶段的包解析复核，这里不重复计算大文件哈希。
+     */
+    private boolean canReusePackage(ReleaseApplication target) {
+        if (target.getPackagePath() == null || target.getPackagePath().isBlank()
+                || target.getPackageSha256() == null || target.getPackageSha256().isBlank()) {
+            return false;
+        }
+        return releasePackageStorageService.exists(target.getPackagePath(), target.getApplicationType());
+    }
+
+    /** 同一应用与环境存在执行中的发布时拒绝回滚与重试,与手工发起执行的互斥规则保持一致。 */
     private void ensureNoRunningRelease(ReleaseApplication target) {
         Long count = releaseApplicationMapper.selectCount(Wrappers.<ReleaseApplication>lambdaQuery()
                 .eq(ReleaseApplication::getApplicationId, target.getApplicationId())
                 .eq(ReleaseApplication::getEnvironmentId, target.getEnvironmentId())
                 .eq(ReleaseApplication::getStatus, ReleaseStatus.RUNNING.getValue()));
         if (count != null && count > 0) {
-            throw new IllegalStateException("该应用在当前环境已有执行中的发布，请等待完成后再回滚");
+            throw new IllegalStateException("该应用在当前环境已有执行中的发布，请等待完成后再操作");
         }
     }
 
-    /** 回滚主机沿用目标记录的主机快照,主机被删除或停用时不生成回滚记录。 */
+    /** 回滚/重试主机沿用目标记录的主机快照,主机被删除或停用时不生成新记录。 */
     private void requireRollbackHosts(List<ReleaseApplicationHost> hostSnapshots) {
         if (hostSnapshots.isEmpty()) throw new IllegalArgumentException("该发布记录未保存目标主机，无法回滚");
         List<Long> hostIds = hostSnapshots.stream().map(ReleaseApplicationHost::getHostId)
@@ -518,10 +573,10 @@ public class ReleaseApplicationService {
             }
         }
         if (!missing.isEmpty()) {
-            throw new IllegalArgumentException("目标主机已删除，无法回滚：" + String.join("、", missing));
+            throw new IllegalArgumentException("目标主机已删除，无法继续：" + String.join("、", missing));
         }
         if (!disabled.isEmpty()) {
-            throw new IllegalArgumentException("目标主机已停用，无法回滚：" + String.join("、", disabled));
+            throw new IllegalArgumentException("目标主机已停用，无法继续：" + String.join("、", disabled));
         }
     }
 
@@ -568,6 +623,75 @@ public class ReleaseApplicationService {
         application.setContent(target.getContent());
         application.setDescription("回滚至 " + target.getVersionNo());
         application.setRollbackDescription(target.getRollbackDescription());
+        return application;
+    }
+
+    /**
+     * 生成并保存重试申请,版本号冲突时重新生成,最多重试固定次数。
+     *
+     * @param target       失败或超时的原发布记录
+     * @param hostSnapshots 原记录的主机快照
+     * @param reusePackage 是否复用原记录已归档的发布包
+     * @return 新建的待执行申请
+     */
+    private ReleaseApplication insertRetryApplication(ReleaseApplication target,
+            List<ReleaseApplicationHost> hostSnapshots, boolean reusePackage) {
+        String versionPrefix = LocalDate.now().format(VERSION_DATE_FORMAT);
+        for (int attempt = 1; attempt <= VERSION_RETRY_COUNT; attempt++) {
+            String versionNo = nextVersionNo(versionPrefix);
+            ReleaseApplication application = buildRetryApplication(target, versionNo, reusePackage);
+            try {
+                releaseApplicationMapper.insert(application);
+                insertRollbackHosts(application.getId(), hostSnapshots);
+                return application;
+            } catch (DuplicateKeyException exception) {
+                LOGGER.warn("重试发布版本号冲突,重新生成 versionNo={} attempt={}", versionNo, attempt);
+            }
+        }
+        throw new IllegalStateException("发布版本号生成冲突，请稍后重试");
+    }
+
+    /**
+     * 以原记录的快照构建重试申请:任务类型保持常规发布,不占用回滚字段。
+     * 能复用包时转为 HISTORY 来源并复制包快照,避免重复拉取代码打包;
+     * 否则保留 ONLINE_BUILD 来源并复制构建配置与分支/提交快照,执行时重建。
+     */
+    private ReleaseApplication buildRetryApplication(ReleaseApplication target, String versionNo,
+            boolean reusePackage) {
+        ReleaseApplication application = new ReleaseApplication();
+        application.setVersionNo(versionNo);
+        application.setTaskType(ReleaseTaskType.DEPLOY.getCode());
+        application.setApplicationId(target.getApplicationId());
+        application.setApplicationName(target.getApplicationName());
+        application.setApplicationType(target.getApplicationType());
+        application.setEnvironmentId(target.getEnvironmentId());
+        application.setEnvironmentName(target.getEnvironmentName());
+        application.setDeploymentConfigId(target.getDeploymentConfigId());
+        application.setDeploymentConfigSnapshotJson(target.getDeploymentConfigSnapshotJson());
+        application.setStatus(ReleaseStatus.WAITING.getValue());
+        application.setContent(target.getContent());
+        application.setDescription("重试自 " + target.getVersionNo()
+                + (target.getDescription() == null || target.getDescription().isBlank()
+                        ? "" : "；" + target.getDescription()));
+        application.setRollbackDescription(target.getRollbackDescription());
+        if (reusePackage) {
+            // 已有可复用归档包：转为历史包来源,执行时跳过拉代码与在线构建。
+            application.setPackageSourceType(PackageSourceType.HISTORY.getCode());
+            application.setPackageName(target.getPackageName());
+            application.setPackagePath(target.getPackagePath());
+            application.setPackageSize(target.getPackageSize() == null ? 0L : target.getPackageSize());
+            application.setPackageSha256(target.getPackageSha256());
+        } else {
+            // 原记录是打包阶段失败的在线打包:保留原来源与构建快照,执行时重新构建。
+            application.setPackageSourceType(target.getPackageSourceType());
+            application.setBuildConfigId(target.getBuildConfigId());
+            application.setBranchName(target.getBranchName());
+            application.setCommitId(target.getCommitId());
+            application.setCommitMessage(target.getCommitMessage());
+            application.setCommitAuthor(target.getCommitAuthor());
+            application.setCommitTime(target.getCommitTime());
+            application.setArtifactId(target.getArtifactId());
+        }
         return application;
     }
 

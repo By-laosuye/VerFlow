@@ -13,6 +13,7 @@ import {
   deleteReleaseApplications,
   executeReleaseApplication,
   fetchReleaseApplications,
+  retryReleaseApplication,
   rollbackReleaseApplication,
 } from '@/api/release'
 import type { ReleaseApplication, ReleaseBatchDeleteResult } from '@/api/release'
@@ -232,6 +233,42 @@ async function rollback(record: ReleaseApplication): Promise<void> {
     else await loadApplications()
   } finally {
     rollingBackId.value = null
+  }
+}
+
+/** 当前正在重试的申请主键,用于按钮防重复点击。 */
+const retryingId = ref<number | null>(null)
+
+/**
+ * 重试失败或超时的发布:后端按原快照生成一条新的待执行记录,发布包能复用就直接复用,
+ * 仅打包阶段失败无包时才重新拉代码构建。随后发起执行并跳转进度页。
+ */
+async function retry(record: ReleaseApplication): Promise<void> {
+  if (retryingId.value !== null) return
+  try {
+    await ElMessageBox.confirm(
+      `将按 ${record.versionNo} 的原配置、发布包与 ${formatHostScope(record)} 重新发起一次发布，生成一条新的版本记录。\n`
+        + '本次是一次完整的重新部署：即使上次部分主机已成功，也会重新备份、替换并重启。原失败记录保持不变。',
+      `确认重试 ${record.versionNo}`,
+      { type: 'warning', confirmButtonText: '开始重试', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  retryingId.value = record.id
+  let created: ReleaseApplication | null = null
+  try {
+    created = await retryReleaseApplication(record.id)
+    await executeReleaseApplication(created.id)
+    ElMessage.success(`已发起重试，新版本 ${created.versionNo}`)
+    void router.push({ name: 'release-application-execution', params: { id: created.id } })
+  } catch (error) {
+    ElMessage.error(getRequestErrorMessage(error, '重试发布失败'))
+    // 重试记录已生成但执行未发起时同样跳转,便于在执行页手动发起
+    if (created) void router.push({ name: 'release-application-execution', params: { id: created.id } })
+    else await loadApplications()
+  } finally {
+    retryingId.value = null
   }
 }
 
@@ -517,6 +554,14 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
               :loading="rollingBackId === row.id"
               @click="rollback(row)"
             >回滚</el-button>
+            <!-- 失败或超时记录可按原快照重新发起,原记录保留不改,便于追溯失败现场 -->
+            <el-button
+              v-if="row.status === '失败' || row.status === '超时'"
+              link
+              type="warning"
+              :loading="retryingId === row.id"
+              @click="retry(row)"
+            >重试</el-button>
             <el-button
               link
               type="danger"
