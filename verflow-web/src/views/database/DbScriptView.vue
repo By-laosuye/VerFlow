@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DataLine, Document, Download, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { DataLine, Document, Download, InfoFilled, Plus, Refresh, Search, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
 import AppDialog from '@/components/AppDialog.vue'
@@ -12,6 +12,7 @@ import {
   executeAllDbScripts,
   executeDbScript,
   fetchDbScriptExecutions,
+  fetchDbScriptExecutionPlan,
   fetchDbScripts,
   fetchDatabaseConfigOptions,
   markDbScriptsSynced,
@@ -19,6 +20,7 @@ import {
   resetDbScripts,
   updateDbScript,
   type DatabaseConfig,
+  type DbScriptExecutionPlan,
   type DbScript,
   type DbScriptBatchResult,
   type DbScriptExecution,
@@ -42,6 +44,12 @@ const executingId = ref<number | null>(null)
 const batchExecuting = ref(false)
 const batchResult = ref<DbScriptBatchResult | null>(null)
 const batchResultVisible = ref(false)
+const planVisible = ref(false)
+const planLoading = ref(false)
+const plan = ref<DbScriptExecutionPlan | null>(null)
+const planScript = ref<DbScript | null>(null)
+const productionConfirm = ref('')
+const rollbackAck = ref(false)
 const dialogVisible = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
@@ -189,32 +197,72 @@ function isProduction(configName: string | null): boolean {
   return text.includes('生产') || text.includes('prod')
 }
 
-/** 手动执行脚本。 */
-async function executeScript(script: DbScript): Promise<void> {
-  let confirm = false
-  if (isProduction(script.databaseConfigName)) {
+/** 打开执行计划弹窗，执行前先由服务端解析脚本。 */
+async function openExecutionPlan(script: DbScript): Promise<void> {
+  planScript.value = script
+  productionConfirm.value = ''
+  rollbackAck.value = false
+  planLoading.value = true
+  planVisible.value = true
+  try {
+    plan.value = await fetchDbScriptExecutionPlan(script.id)
+  } catch (error) {
+    plan.value = null
+    planVisible.value = false
+    ElMessage.error(getRequestErrorMessage(error, '执行计划加载失败'))
+  } finally {
+    planLoading.value = false
+  }
+}
+
+/** 批量执行前加载所有待执行脚本的执行计划，只展示高风险结果。 */
+async function openBatchExecutionPlans(): Promise<boolean> {
+  const targets = scripts.value.filter(canExecute)
+  const plans = await Promise.all(targets.map((item) => fetchDbScriptExecutionPlan(item.id)))
+  const rejected = plans.filter((item) => !item.canExecute)
+  if (rejected.length > 0) {
+    const names = rejected.map((item) => item.databaseConfigName || `#${item.databaseConfigId}`).join('、')
+    ElMessage.error(`以下数据库存在无法执行的脚本：${names}`)
+    return false
+  }
+  const autoCommitCount = plans.filter((item) => item.strategy === 'AUTO_COMMIT').length
+  const productionCount = plans.filter((item) => item.production).length
+  if (autoCommitCount > 0 || productionCount > 0) {
+    const segments = [
+      productionCount > 0 ? `包含 ${productionCount} 个生产库脚本` : '',
+      autoCommitCount > 0 ? `包含 ${autoCommitCount} 个不可自动回滚脚本` : '',
+    ].filter(Boolean)
     try {
-      const answer = await ElMessageBox.prompt(
-        `脚本“${scriptLabel(script)}”关联生产环境，请输入“确认执行”后继续`,
-        '生产环境二次确认',
-        { inputPattern: /^确认执行$/, inputErrorMessage: '请输入“确认执行”', confirmButtonText: '执行' },
+      await ElMessageBox.confirm(
+        `${segments.join('，')}。确认继续执行吗？`,
+        '一键执行风险提示',
+        { type: 'warning' },
       )
-      confirm = answer.value === '确认执行'
     } catch {
-      return
-    }
-  } else {
-    try {
-      await ElMessageBox.confirm(`确认执行脚本“${scriptLabel(script)}”吗？执行后不可自动回滚。`, '执行脚本', {
-        type: 'warning',
-      })
-    } catch {
-      return
+      return false
     }
   }
+  return true
+}
+
+/** 判断当前计划是否允许用户确认执行。 */
+function canConfirmPlan(): boolean {
+  if (!plan.value?.canExecute) return false
+  if (plan.value.production && productionConfirm.value !== '确认执行') return false
+  if (plan.value.strategy === 'AUTO_COMMIT' && !rollbackAck.value) return false
+  return true
+}
+
+/** 计划确认后执行单条脚本。 */
+async function confirmExecutePlan(): Promise<void> {
+  const script = planScript.value
+  const currentPlan = plan.value
+  if (!script || !currentPlan || !canConfirmPlan()) return
+  const confirm = currentPlan.production
   executingId.value = script.id
   try {
     const execution = await executeDbScript(script.id, confirm)
+    planVisible.value = false
     ElMessage.success(`脚本执行成功，执行编号 ${execution.executionNo}`)
   } catch (error) {
     ElMessage.error(getRequestErrorMessage(error, '脚本执行失败'))
@@ -226,6 +274,8 @@ async function executeScript(script: DbScript): Promise<void> {
 
 /** 一键执行全部未同步脚本，含生产库时要求二次确认。 */
 async function executeAll(): Promise<void> {
+  const plansReady = await openBatchExecutionPlans()
+  if (!plansReady) return
   const hasProduction = scripts.value.some((item) => canExecute(item) && isProduction(item.databaseConfigName))
   let confirm = false
   if (hasProduction) {
@@ -346,6 +396,21 @@ function statusTagType(status: string): 'success' | 'warning' | 'danger' | 'info
   return 'info'
 }
 
+/** 执行策略标签颜色。 */
+function strategyTagType(strategy: string): 'success' | 'warning' | 'danger' {
+  if (strategy === 'TRANSACTIONAL') return 'success'
+  if (strategy === 'AUTO_COMMIT') return 'warning'
+  return 'danger'
+}
+
+/** 风险等级标签颜色。 */
+function riskTagType(risk: string): 'success' | 'warning' | 'danger' | 'info' {
+  if (risk === 'NORMAL') return 'success'
+  if (risk === 'HIGH') return 'warning'
+  if (risk === 'UNKNOWN') return 'danger'
+  return 'info'
+}
+
 /** 统一日志抽屉，与发布申请日志同款。 */
 const logVisible = ref(false)
 const logScript = ref<DbScript | null>(null)
@@ -436,7 +501,7 @@ onMounted(async () => {
         </el-table-column>
         <el-table-column label="操作" width="272" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" :loading="executingId === row.id" :disabled="!canExecute(row)" @click="executeScript(row)">执行</el-button>
+            <el-button link type="primary" :loading="executingId === row.id" :disabled="!canExecute(row)" @click="openExecutionPlan(row)">执行</el-button>
             <el-button link type="primary" :disabled="!canEdit(row)" @click="openDialog(row)">编辑</el-button>
             <el-button link type="primary" @click="openLatestLog(row)">日志</el-button>
             <el-button link type="primary" @click="downloadOne(row)">下载</el-button>
@@ -521,6 +586,85 @@ onMounted(async () => {
     </AppDialog>
 
     <DbScriptLogDrawer v-model="logVisible" :execution="logExecution" :script="logScript" />
+
+    <AppDialog
+      v-model="planVisible"
+      title="执行计划"
+      :subtitle="planScript ? `脚本“${scriptLabel(planScript)}”执行前预览` : ''"
+      :icon="InfoFilled"
+      width="880px"
+    >
+      <div v-loading="planLoading" class="plan-body">
+        <template v-if="plan">
+          <el-alert
+            v-if="!plan.canExecute"
+            title="该脚本包含未识别语句，已禁止执行"
+            type="error"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else-if="plan.strategy === 'AUTO_COMMIT'"
+            title="该脚本包含结构变更或对象定义，执行失败后无法自动回滚"
+            type="warning"
+            :closable="false"
+            show-icon
+          />
+          <el-alert
+            v-else
+            title="该脚本可纳入事务执行，任一条语句失败时将回滚全部已执行语句"
+            type="success"
+            :closable="false"
+            show-icon
+          />
+
+          <el-descriptions :column="2" border class="plan-meta">
+            <el-descriptions-item label="目标库">{{ plan.databaseConfigName }} / {{ plan.databaseName }}</el-descriptions-item>
+            <el-descriptions-item label="数据库类型">{{ plan.databaseType }}</el-descriptions-item>
+            <el-descriptions-item label="语句数">{{ plan.statementCount }}</el-descriptions-item>
+            <el-descriptions-item label="执行策略">
+              <el-tag size="small" :type="strategyTagType(plan.strategy)">{{ plan.strategyLabel }}</el-tag>
+            </el-descriptions-item>
+          </el-descriptions>
+
+          <div v-if="plan.warnings.length" class="plan-warnings">
+            <div v-for="(warning, index) in plan.warnings" :key="index" class="plan-warning">
+              <el-icon><WarningFilled /></el-icon>
+              <span>{{ warning }}</span>
+            </div>
+          </div>
+
+          <div v-if="plan.production" class="plan-confirm">
+            <el-input v-model="productionConfirm" placeholder="生产库执行请输入“确认执行”" maxlength="20" />
+          </div>
+          <div v-if="plan.strategy === 'AUTO_COMMIT' && plan.canExecute" class="plan-confirm">
+            <el-checkbox v-model="rollbackAck">我已知晓该脚本失败后无法自动回滚</el-checkbox>
+          </div>
+
+          <div class="plan-statements">
+            <div v-for="statement in plan.statements" :key="statement.sequence" class="plan-statement">
+              <div class="plan-statement__head">
+                <strong>#{{ statement.sequence }}</strong>
+                <el-tag size="small" effect="plain">{{ statement.statementTypeLabel }}</el-tag>
+                <el-tag size="small" :type="riskTagType(statement.riskLevel)">{{ statement.riskLevel }}</el-tag>
+                <span v-if="statement.warning" class="plan-statement__warning">{{ statement.warning }}</span>
+              </div>
+              <pre class="plan-statement__sql">{{ statement.sql }}</pre>
+            </div>
+          </div>
+        </template>
+        <el-empty v-else-if="!planLoading" description="执行计划不可用" />
+      </div>
+      <template #footer>
+        <el-button @click="planVisible = false">取消</el-button>
+        <el-button
+          type="danger"
+          :loading="executingId !== null"
+          :disabled="!canConfirmPlan()"
+          @click="confirmExecutePlan"
+        >确认执行</el-button>
+      </template>
+    </AppDialog>
   </main>
 </template>
 
@@ -544,5 +688,16 @@ onMounted(async () => {
 .sql-preview { color: #475569; font-family: Consolas, Monaco, monospace; font-size: 12px; }
 .batch-summary { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .batch-total { color: #718096; font-size: 13px; }
+.plan-body { max-height: 62vh; overflow: auto; }
+.plan-meta { margin-bottom: 14px; }
+.plan-warnings { display: grid; gap: 8px; margin-bottom: 14px; }
+.plan-warning { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 6px; background: #fffbeb; color: #b45309; font-size: 12px; line-height: 1.6; }
+.plan-warning .el-icon { flex: 0 0 auto; margin-top: 2px; }
+.plan-confirm { margin-bottom: 12px; }
+.plan-statements { display: grid; gap: 10px; }
+.plan-statement { padding: 10px 12px; border: 1px solid #e5eaf2; border-radius: 8px; background: #fbfcfe; }
+.plan-statement__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+.plan-statement__warning { color: #b45309; }
+.plan-statement__sql { max-height: 180px; margin: 0; overflow: auto; padding: 10px 12px; border-radius: 6px; background: #0f172a; color: #e2e8f0; font-family: Consolas, Monaco, monospace; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
 @media (max-width: 760px) { .script-page { padding: 20px 16px; } .toolbar :deep(.el-input), .toolbar .search-input { width: 100%; } }
 </style>

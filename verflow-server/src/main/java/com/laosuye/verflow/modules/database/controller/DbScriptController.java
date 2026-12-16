@@ -9,12 +9,14 @@ import com.laosuye.verflow.modules.database.dto.DbScriptBatchResetRequest;
 import com.laosuye.verflow.modules.database.dto.DbScriptBatchResult;
 import com.laosuye.verflow.modules.database.dto.DbScriptBatchStatusResult;
 import com.laosuye.verflow.modules.database.dto.DbScriptExecutionResponse;
+import com.laosuye.verflow.modules.database.dto.DbScriptExecutionPlanResponse;
 import com.laosuye.verflow.modules.database.dto.DbScriptLogResponse;
 import com.laosuye.verflow.modules.database.dto.DbScriptRequest;
 import com.laosuye.verflow.modules.database.dto.DbScriptResetRequest;
 import com.laosuye.verflow.modules.database.dto.DbScriptResponse;
 import com.laosuye.verflow.modules.database.entity.DbScript;
 import com.laosuye.verflow.modules.database.service.DbScriptExecutionService;
+import com.laosuye.verflow.modules.database.service.DbScriptExecutionPlanService;
 import com.laosuye.verflow.modules.database.service.DbScriptExportService;
 import com.laosuye.verflow.modules.database.service.DbScriptService;
 import jakarta.validation.Valid;
@@ -54,6 +56,9 @@ public class DbScriptController {
     /** 脚本执行服务。 */
     @Autowired
     private DbScriptExecutionService dbScriptExecutionService;
+    /** 脚本执行计划服务，提供只读预览。 */
+    @Autowired
+    private DbScriptExecutionPlanService dbScriptExecutionPlanService;
     /** 脚本导出服务。 */
     @Autowired
     private DbScriptExportService dbScriptExportService;
@@ -120,6 +125,15 @@ public class DbScriptController {
             targetType = "DbScript", targetId = "#id")
     public ApiResponse<DbScriptResponse> markSynced(@PathVariable Long id) {
         return ApiResponse.success(dbScriptService.markSynced(id));
+    }
+
+    /**
+     * 查询单条脚本的执行计划。
+     * 只读解析脚本文本，不连接目标库、不执行 SQL，也不返回任何凭据信息。
+     */
+    @GetMapping("/db-scripts/{id}/execution-plan")
+    public ApiResponse<DbScriptExecutionPlanResponse> executionPlan(@PathVariable Long id) {
+        return ApiResponse.success(dbScriptExecutionPlanService.build(id));
     }
 
     /** 手动执行脚本，生产环境需要 confirm=true。 */

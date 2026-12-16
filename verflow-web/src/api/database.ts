@@ -123,6 +123,32 @@ export interface DbScriptLog {
   resultMessage: string | null
 }
 
+/** 脚本执行计划中的单条语句预览。 */
+export interface DbScriptStatementPlan {
+  sequence: number
+  statementType: string
+  statementTypeLabel: string
+  sql: string
+  riskLevel: string
+  warning: string | null
+}
+
+/** 脚本执行计划响应，来自服务端只读解析结果。 */
+export interface DbScriptExecutionPlan {
+  scriptId: number
+  databaseConfigId: number
+  databaseConfigName: string
+  databaseName: string
+  databaseType: string
+  production: boolean
+  statementCount: number
+  strategy: 'TRANSACTIONAL' | 'AUTO_COMMIT' | 'REJECTED'
+  strategyLabel: string
+  canExecute: boolean
+  warnings: string[]
+  statements: DbScriptStatementPlan[]
+}
+
 export interface DbScriptQuery {
   databaseConfigId?: number | null
   status?: string
@@ -216,6 +242,12 @@ export async function executeDbScript(id: number, confirm = false): Promise<DbSc
   const response = await http.post<ApiResponse<DbScriptExecution>>(`/db-scripts/${id}/execute`, null, {
     params: { confirm },
   })
+  return response.data.data
+}
+
+/** 查询单条脚本的执行计划，只读预览，不执行 SQL。 */
+export async function fetchDbScriptExecutionPlan(id: number): Promise<DbScriptExecutionPlan> {
+  const response = await http.get<ApiResponse<DbScriptExecutionPlan>>(`/db-scripts/${id}/execution-plan`)
   return response.data.data
 }
 

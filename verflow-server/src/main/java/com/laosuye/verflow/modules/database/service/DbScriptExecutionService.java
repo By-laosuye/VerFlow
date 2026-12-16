@@ -7,9 +7,11 @@ import com.laosuye.verflow.modules.database.dto.DbScriptBatchResult;
 import com.laosuye.verflow.modules.database.dto.DbScriptExecutionResponse;
 import com.laosuye.verflow.modules.database.dto.DbScriptLogResponse;
 import com.laosuye.verflow.modules.database.dto.DbScriptReleaseResult;
+import com.laosuye.verflow.modules.database.dto.DbScriptStatementPlan;
 import com.laosuye.verflow.modules.database.entity.DatabaseConfig;
 import com.laosuye.verflow.modules.database.entity.DbScript;
 import com.laosuye.verflow.modules.database.entity.DbScriptExecution;
+import com.laosuye.verflow.modules.database.enums.DbExecutionStrategy;
 import com.laosuye.verflow.modules.database.enums.DbScriptStatus;
 import com.laosuye.verflow.modules.database.enums.DbTriggerType;
 import com.laosuye.verflow.modules.database.mapper.DbScriptExecutionMapper;
@@ -78,6 +80,9 @@ public class DbScriptExecutionService {
     /** 系统用户服务，用于把执行人主键解析为显示名称。 */
     @Autowired
     private SysUserService sysUserService;
+    /** 脚本文本解析器，用于执行阶段拆分语句。 */
+    @Autowired
+    private SqlScriptParser sqlScriptParser;
 
     /** 页面手动执行单条脚本。 */
     public DbScriptExecutionResponse execute(Long scriptId, boolean confirm) {
@@ -163,6 +168,7 @@ public class DbScriptExecutionService {
                 && !confirm) {
             throw new IllegalArgumentException("生产环境手动执行脚本需要二次确认");
         }
+        DbExecutionStrategy strategy = requireExecutableStrategy(script);
         String safeExecutionNo = normalizeExecutionNo(executionNo);
         LocalDateTime startTime = LocalDateTime.now();
 
@@ -185,7 +191,7 @@ public class DbScriptExecutionService {
         log.line("数据库：" + config.getConfigName() + " / " + config.getDatabaseName());
         String errorMessage = null;
         try {
-            runSql(config, script, log);
+            runSql(config, script, strategy, log);
         } catch (Exception exception) {
             errorMessage = sanitizeMessage(exception);
             log.line("执行失败：" + errorMessage);
@@ -268,6 +274,9 @@ public class DbScriptExecutionService {
         int successCount = 0;
         int failedCount = 0;
         for (DbScript script : scripts) {
+            requireExecutableStrategy(script);
+        }
+        for (DbScript script : scripts) {
             DatabaseConfig config = databaseConfigService.getRequired(script.getDatabaseConfigId());
             String configName = config == null ? null : config.getConfigName();
             try {
@@ -311,41 +320,101 @@ public class DbScriptExecutionService {
         return LogTextSanitizer.sanitize(execution.getLogContent() == null ? "" : execution.getLogContent());
     }
 
-    /** 连接目标库并逐条执行 SQL，每条记录 SQL、结果和耗时。 */
-    private void runSql(DatabaseConfig config, DbScript script, ScriptLog log) throws Exception {
+    /**
+     * 连接目标库并按执行策略逐条执行 SQL。
+     * 事务型脚本全部成功后再提交，任一条失败时回滚；自动提交脚本保留原有逐条执行行为。
+     */
+    private void runSql(DatabaseConfig config, DbScript script, DbExecutionStrategy strategy, ScriptLog log)
+            throws Exception {
         Class.forName(config.getDriverClass() == null ? "com.mysql.cj.jdbc.Driver" : config.getDriverClass());
         DriverManager.setLoginTimeout(LOGIN_TIMEOUT_SECONDS);
         long connectStart = System.nanoTime();
         try (Connection connection = DriverManager.getConnection(config.getJdbcUrl(), config.getUsername(),
                 databaseConfigService.decryptPassword(config))) {
             log.line("连接成功，耗时 " + (System.nanoTime() - connectStart) / 1_000_000 + " ms");
-            for (String sql : splitSql(script.getSqlContent())) {
-                log.line("执行 SQL：" + sql);
-                long sqlStart = System.nanoTime();
-                try (Statement statement = connection.createStatement()) {
-                    boolean hasResultSet = statement.execute(sql);
-                    if (hasResultSet) {
-                        log.line("输出结果：");
-                        printResultSet(statement.getResultSet(), log);
-                    } else {
-                        log.line("影响行数：" + statement.getUpdateCount());
-                    }
+            List<DbScriptStatementPlan> statements = sqlScriptParser.parse(script.getSqlContent());
+            log.line("[计划] 事务策略=" + strategy.getCode() + "，语句数=" + statements.size());
+            boolean transactional = strategy == DbExecutionStrategy.TRANSACTIONAL;
+            if (transactional) {
+                connection.setAutoCommit(false);
+            }
+            try {
+                for (DbScriptStatementPlan statement : statements) {
+                    executeStatement(connection, statement, statements.size(), log);
                 }
-                log.line("耗时 " + (System.nanoTime() - sqlStart) / 1_000_000 + " ms");
+                if (transactional) {
+                    connection.commit();
+                    log.line("[提交] 全部语句执行成功，事务已提交");
+                }
+            } catch (Exception exception) {
+                if (transactional) {
+                    rollbackQuietly(connection, log);
+                }
+                throw exception;
+            } finally {
+                if (transactional) {
+                    restoreAutoCommitQuietly(connection, log);
+                }
             }
         }
     }
 
-    /** 按分号拆分脚本，并去掉单行与块注释。 */
-    private List<String> splitSql(String sqlContent) {
-        List<String> statements = new ArrayList<>();
-        if (sqlContent == null || sqlContent.isBlank()) return statements;
-        String cleaned = sqlContent.replaceAll("(?m)--[^\\n]*", "").replaceAll("(?s)/\\*.*?\\*/", "");
-        for (String part : cleaned.split(";")) {
-            String sql = part.strip();
-            if (!sql.isEmpty()) statements.add(sql);
+    /** 执行单条语句并记录类型、风险、结果和耗时。 */
+    private void executeStatement(Connection connection, DbScriptStatementPlan statement, int total,
+            ScriptLog log) throws Exception {
+        String prefix = "[SQL-" + statement.sequence() + "/" + total + "] ";
+        log.line(prefix + "类型=" + statement.statementType() + "，风险=" + statement.riskLevel());
+        if (statement.warning() != null && !statement.warning().isBlank()) {
+            log.line(prefix + "提示：" + statement.warning());
         }
-        return statements;
+        log.line(prefix + "执行 SQL：" + statement.sql());
+        long sqlStart = System.nanoTime();
+        try (Statement statementObject = connection.createStatement()) {
+            boolean hasResultSet = statementObject.execute(statement.sql());
+            if (hasResultSet) {
+                log.line(prefix + "输出结果：");
+                printResultSet(statementObject.getResultSet(), log);
+            } else {
+                log.line(prefix + "影响行数：" + statementObject.getUpdateCount());
+            }
+        }
+        log.line(prefix + "耗时 " + (System.nanoTime() - sqlStart) / 1_000_000 + " ms");
+    }
+
+    /** 事务失败时回滚，并把回滚结果写入执行日志。 */
+    private void rollbackQuietly(Connection connection, ScriptLog log) {
+        try {
+            connection.rollback();
+            log.line("[回滚] 执行失败，已回滚全部已执行语句");
+        } catch (SQLException exception) {
+            log.line("[回滚] 回滚失败：" + sanitizeMessage(exception));
+        }
+    }
+
+    /** 恢复自动提交设置，避免连接关闭前的状态污染。 */
+    private void restoreAutoCommitQuietly(Connection connection, ScriptLog log) {
+        try {
+            connection.setAutoCommit(true);
+        } catch (SQLException exception) {
+            log.line("[连接] 恢复自动提交失败：" + sanitizeMessage(exception));
+        }
+    }
+
+    /** 执行前重新解析脚本，阻止空脚本、拆分失败和未识别语句。 */
+    private DbExecutionStrategy requireExecutableStrategy(DbScript script) {
+        List<DbScriptStatementPlan> statements = sqlScriptParser.parse(script.getSqlContent());
+        DbExecutionStrategy strategy = sqlScriptParser.resolveStrategy(statements);
+        if (strategy == DbExecutionStrategy.REJECTED) {
+            throw new IllegalArgumentException("脚本解析失败或包含未识别语句，禁止执行");
+        }
+        return strategy;
+    }
+
+    /** 保留简单拆分入口，当前执行链路统一使用解析器结果。 */
+    private List<String> splitSql(String sqlContent) {
+        return sqlScriptParser.parse(sqlContent).stream()
+                .map(DbScriptStatementPlan::sql)
+                .toList();
     }
 
     /** 把查询结果输出成列宽对齐的表格，避免每个字段单独一行。 */
