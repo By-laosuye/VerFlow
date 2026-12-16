@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Delete, Download, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Coin, Delete, Download, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppDialog from '@/components/AppDialog.vue'
 import { fetchApplications, type Application } from '@/api/application'
 import { getRequestErrorMessage } from '@/api/http'
 import { cancelBuildTask, createBuildConfigWithSource, createBuildTask, createGitCredential, downloadBuildArtifact, fetchApplicationSourceConfig, fetchBuildConfigs, fetchBuildTaskLogs, fetchBuildTasks, fetchEnabledGitCredentials, fetchRemoteBranches, removeBuildConfig, removeBuildTask, updateBuildConfigWithSource, type ApplicationSourceConfigPayload, type BuildConfig, type BuildConfigPayload, type BuildConfigStepPayload, type BuildOperationType, type BuildTask, type BuildTaskStatus, type BuildTool, type GitCredential, type GitCredentialPayload } from '@/api/delivery'
@@ -540,19 +541,19 @@ onBeforeUnmount(() => {
           <div v-if="buildTaskTotal > 0" class="record-pagination"><el-pagination v-model:current-page="buildTaskPageNo" v-model:page-size="buildTaskPageSize" :total="buildTaskTotal" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next, jumper" @current-change="changeBuildTaskPage" @size-change="changeBuildTaskPageSize" /></div>
     </section>
 
-    <el-dialog v-model="buildTaskDialogVisible" title="创建打包任务" width="480px" destroy-on-close>
+    <AppDialog v-model="buildTaskDialogVisible" title="创建打包任务" subtitle="确认配置后将按当前分支与代码源发起打包" :icon="Coin" width="480px">
       <el-descriptions v-if="buildingConfig" :column="1" border><el-descriptions-item label="应用">{{ applicationNameMap.get(buildingConfig.applicationId) || '-' }}</el-descriptions-item><el-descriptions-item label="配置">{{ buildingConfig.configName }}</el-descriptions-item><el-descriptions-item label="环境">{{ environmentNameMap.get(buildingConfig.environmentId) || '-' }}</el-descriptions-item></el-descriptions>
       <template #footer><el-button @click="buildTaskDialogVisible = false">取消</el-button><el-button type="primary" @click="createTask">确认打包</el-button></template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="logDialogVisible" title="打包日志" width="min(1080px, 94vw)" top="4vh" @closed="closeLogs">
+    <AppDialog v-model="logDialogVisible" title="打包日志" subtitle="构建任务执行过程与产物下载" :icon="Download" width="min(1080px, 94vw)" :align-center="false" top="4vh" @closed="closeLogs">
       <el-descriptions v-if="activeTask" :column="2" border class="log-task-summary"><el-descriptions-item label="应用">{{ activeTask.applicationName }}</el-descriptions-item><el-descriptions-item label="环境">{{ activeTask.environmentName }}</el-descriptions-item><el-descriptions-item label="分支">{{ activeTask.branchName }}</el-descriptions-item><el-descriptions-item label="状态"><el-tag size="small" :type="getTaskStatusType(activeTask.status)">{{ activeTask.status }}</el-tag></el-descriptions-item></el-descriptions>
       <pre class="log-content">{{ logContent || '等待日志输出...' }}</pre>
       <template #footer><el-button v-if="activeTask?.status === '成功'" type="primary" :icon="Download" @click="downloadTaskPackage(activeTask)">下载包</el-button><el-button @click="logDialogVisible = false">关闭</el-button></template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="configDialogVisible" :title="editingConfig ? '编辑构建配置' : '新增构建配置'" width="720px" destroy-on-close>
-      <el-form ref="configFormRef" :model="configForm" :rules="configRules" label-width="96px">
+    <AppDialog v-model="configDialogVisible" :title="editingConfig ? '编辑构建配置' : '新增构建配置'" :subtitle="editingConfig ? '调整构建参数，保存后可用于打包' : '配置代码源与构建参数，保存后可用于打包'" :icon="Coin" width="720px" form-layout="side">
+      <el-form ref="configFormRef" :model="configForm" :rules="configRules" label-position="top">
         <el-form-item label="关联应用" prop="applicationId"><el-select v-model="configForm.applicationId" filterable placeholder="请选择应用" class="dialog-select" @change="changeConfigApplication"><el-option v-for="application in applications" :key="application.id" :label="`${application.applicationName}（${application.applicationCode}）`" :value="application.id" /></el-select></el-form-item>
         <el-form-item label="Git 仓库" required><el-input v-model="sourceForm.repositoryUrl" maxlength="512" placeholder="例如：http://git.example.com/group/project.git" @input="resetBranchOptions" /></el-form-item>
         <el-form-item label="Git 凭证"><div class="credential-field"><el-select v-model="sourceForm.gitCredentialId" clearable placeholder="公开仓库可不选择" class="dialog-select" @change="resetBranchOptions"><el-option v-for="credential in credentials" :key="credential.id" :label="`${credential.credentialName}（${credential.credentialType === 'USERNAME_PASSWORD' ? '用户名密码' : 'SSH 私钥'}）`" :value="credential.id" /></el-select><el-button :icon="Plus" plain @click="openCredentialDialog">新增凭证</el-button></div></el-form-item>
@@ -568,10 +569,10 @@ onBeforeUnmount(() => {
         <el-form-item label="备注"><el-input v-model="configForm.remark" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
       </el-form>
       <template #footer><el-button @click="configDialogVisible = false">取消</el-button><el-button type="primary" :loading="submitting" @click="saveConfig">保存</el-button></template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="credentialDialogVisible" title="新增 Git 凭证" width="600px" destroy-on-close>
-      <el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-width="96px" autocomplete="off">
+    <AppDialog v-model="credentialDialogVisible" title="新增 Git 凭证" subtitle="登记 Git 仓库认证信息，供构建配置引用" :icon="Key" width="600px" form-layout="side">
+      <el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-position="top" autocomplete="off">
         <el-form-item label="凭证名称" prop="credentialName"><el-input v-model="credentialForm.credentialName" maxlength="64" /></el-form-item>
         <el-form-item label="认证类型"><el-radio-group v-model="credentialForm.credentialType"><el-radio-button value="USERNAME_PASSWORD">用户名密码</el-radio-button><el-radio-button value="SSH_PRIVATE_KEY">SSH 私钥</el-radio-button></el-radio-group></el-form-item>
         <el-form-item label="用户名" prop="loginName"><el-input v-model="credentialForm.loginName" maxlength="128" autocomplete="off" :placeholder="credentialForm.credentialType === 'SSH_PRIVATE_KEY' ? '例如：git' : 'Git 服务用户名'" /></el-form-item>
@@ -579,7 +580,7 @@ onBeforeUnmount(() => {
         <el-form-item label="备注"><el-input v-model="credentialForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item>
       </el-form>
       <template #footer><el-button @click="credentialDialogVisible = false">取消</el-button><el-button type="primary" :loading="credentialSubmitting" @click="saveCredential">保存</el-button></template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

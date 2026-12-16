@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Box, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import AppDialog from '@/components/AppDialog.vue'
 import {
   createApplication,
   fetchApplications,
@@ -257,8 +258,15 @@ onMounted(loadApplications)
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="640px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="96px">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      :subtitle="editingApplication ? '调整应用基础信息，供打包与发布模块复用' : '登记应用基础信息，供打包与发布模块复用'"
+      :icon="Box"
+      width="640px"
+      form-layout="side"
+    >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="应用编码" prop="applicationCode">
           <el-input
             v-model="form.applicationCode"
@@ -294,7 +302,7 @@ onMounted(loadApplications)
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

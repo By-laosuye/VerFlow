@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Coin, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
+import AppDialog from '@/components/AppDialog.vue'
 import { getRequestErrorMessage } from '@/api/http'
 import {
   createDatabaseConfig,
@@ -221,7 +222,7 @@ onMounted(async () => {
     <section class="table-wrap">
       <el-table v-loading="loading" :data="configs" empty-text="暂无数据库配置">
         <el-table-column prop="configName" label="配置名称" min-width="150" />
-        <el-table-column label="类型" width="100">
+        <el-table-column label="类型" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ row.databaseTypeLabel }}</template>
         </el-table-column>
         <el-table-column label="地址" min-width="180">
@@ -232,7 +233,7 @@ onMounted(async () => {
             <span class="jdbc-text">{{ row.jdbcUrl }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="databaseName" label="数据库" min-width="140" />
+        <el-table-column prop="databaseName" label="数据库" min-width="140" show-overflow-tooltip />
         <el-table-column prop="username" label="用户名" min-width="120" />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
@@ -261,8 +262,15 @@ onMounted(async () => {
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="680px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="130px">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      :subtitle="editingConfig ? '调整连接参数，保存后可测试连通性' : '配置目标数据库连接信息，保存后可测试连通性'"
+      :icon="Coin"
+      width="680px"
+      form-layout="side"
+    >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="配置名称" prop="configName">
           <el-input v-model="form.configName" maxlength="64" placeholder="例如：测试环境业务库" />
         </el-form-item>
@@ -309,7 +317,7 @@ onMounted(async () => {
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

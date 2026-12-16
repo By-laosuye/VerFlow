@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Bell, Close, Expand, Fold, InfoFilled, Key, Lock, Menu, SwitchButton } from '@element-plus/icons-vue'
+import { Bell, Expand, Fold, Key, Lock, Menu, SwitchButton } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteMeta } from 'vue-router'
 import { changeMyPassword } from '@/api/user'
+import AppDialog from '@/components/AppDialog.vue'
 import { MENU_GROUP_ENTRIES, STANDALONE_ENTRIES } from '@/config/menu'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import TagView from '@/components/TagView.vue'
@@ -342,26 +343,21 @@ async function logout(): Promise<void> {
     </el-container>
 
     <!-- 修改本人密码：成功后走统一登出流程，避免旧令牌在密码变更后仍可用。 -->
-    <el-dialog v-model="passwordDialogVisible" class="change-password-dialog" width="460px" align-center destroy-on-close>
-      <template #header>
-        <div class="pwd-dialog-header">
-          <div class="pwd-dialog-icon"><el-icon :size="22"><Lock /></el-icon></div>
-          <div class="pwd-dialog-heading">
-            <span class="pwd-dialog-title">修改密码</span>
-            <span class="pwd-dialog-subtitle">定期更新密码，保障账号安全</span>
-          </div>
-          <button type="button" class="pwd-dialog-close" aria-label="关闭" @click="passwordDialogVisible = false">
-            <el-icon :size="16"><Close /></el-icon>
-          </button>
-        </div>
-      </template>
+    <AppDialog
+      v-model="passwordDialogVisible"
+      title="修改密码"
+      subtitle="定期更新密码，保障账号安全"
+      :icon="Lock"
+      width="460px"
+      notice="修改成功后将自动退出登录，请使用新密码重新登录。"
+    >
       <!-- no-field-help 排除全局表单问号提示：密码字段无需填写说明。 -->
       <el-form
         ref="passwordFormRef"
         :model="passwordForm"
         :rules="passwordRules"
         label-position="top"
-        class="password-form no-field-help"
+        class="no-field-help"
         @submit.prevent="submitPassword"
       >
         <el-form-item label="当前密码" prop="oldPassword">
@@ -392,17 +388,11 @@ async function logout(): Promise<void> {
           />
         </el-form-item>
       </el-form>
-      <div class="pwd-dialog-notice">
-        <el-icon :size="15"><InfoFilled /></el-icon>
-        <span>修改成功后将自动退出登录，请使用新密码重新登录。</span>
-      </div>
       <template #footer>
-        <div class="pwd-dialog-footer">
-          <el-button @click="passwordDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="passwordSubmitting" @click="submitPassword">确认修改</el-button>
-        </div>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSubmitting" @click="submitPassword">确认修改</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </el-container>
 </template>
 
@@ -638,28 +628,4 @@ async function logout(): Promise<void> {
     display: none;
   }
 }
-</style>
-
-<style>
-/* 修改密码弹窗内容被 teleport 到 body，样式必须用全局作用域。 */
-.change-password-dialog { border-radius: 14px; }
-.change-password-dialog .el-dialog__header { padding: 0; margin: 0; }
-.change-password-dialog .el-dialog__body { padding: 6px 24px 0; }
-.change-password-dialog .el-dialog__footer { padding: 8px 24px 22px; }
-.pwd-dialog-header { position: relative; display: flex; align-items: center; gap: 14px; padding: 22px 24px 20px; border-bottom: 1px solid #edf0f5; }
-.pwd-dialog-icon { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; border-radius: 12px; background: #eef4ff; color: #2563eb; }
-.pwd-dialog-heading { display: flex; flex-direction: column; gap: 3px; }
-.pwd-dialog-title { font-size: 17px; font-weight: 600; line-height: 1.35; color: #172033; }
-.pwd-dialog-subtitle { font-size: 12px; color: #94a3b8; }
-.pwd-dialog-close { position: absolute; top: 18px; right: 18px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #94a3b8; cursor: pointer; transition: background 0.15s, color 0.15s; }
-.pwd-dialog-close:hover { background: #f1f5f9; color: #475569; }
-.pwd-dialog-close:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
-.password-form .el-form-item { margin-bottom: 18px; }
-.password-form .el-form-item__label { padding: 0 0 7px; font-size: 13px; font-weight: 500; line-height: 1.4; color: #475569; }
-.password-form .el-input__wrapper { border-radius: 8px; }
-.password-form .el-input__inner { height: 34px; }
-.pwd-dialog-notice { display: flex; align-items: flex-start; gap: 7px; margin-top: 2px; padding: 11px 12px; border-radius: 8px; background: #f5f8ff; color: #64748b; font-size: 12px; line-height: 1.6; }
-.pwd-dialog-notice .el-icon { flex: 0 0 auto; margin-top: 2px; color: #3b82f6; }
-.pwd-dialog-footer { display: flex; justify-content: flex-end; gap: 10px; }
-.pwd-dialog-footer .el-button { min-width: 84px; }
 </style>

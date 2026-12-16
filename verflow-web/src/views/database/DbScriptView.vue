@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Download, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { DataLine, Document, Download, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { onMounted, reactive, ref } from 'vue'
+import AppDialog from '@/components/AppDialog.vue'
 import { getRequestErrorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -424,7 +425,7 @@ onMounted(async () => {
         <el-table-column label="关联数据库" min-width="108" show-overflow-tooltip>
           <template #default="{ row }">{{ row.databaseConfigName || '-' }}</template>
         </el-table-column>
-        <el-table-column prop="provider" label="提供人" width="92">
+        <el-table-column prop="provider" label="提供人" width="110" show-overflow-tooltip>
           <template #default="{ row }">{{ row.provider || '-' }}</template>
         </el-table-column>
         <el-table-column prop="description" label="说明" min-width="150" show-overflow-tooltip>
@@ -455,8 +456,15 @@ onMounted(async () => {
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editingId != null ? '编辑数据库脚本' : '新增数据库脚本'" width="760px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="editingId != null ? '编辑数据库脚本' : '新增数据库脚本'"
+      :subtitle="editingId != null ? '调整脚本信息，保存后可执行到关联数据库' : '登记 SQL 脚本，保存后可执行到关联数据库'"
+      :icon="Document"
+      width="760px"
+      form-layout="side"
+    >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="日期" prop="scriptDate">
           <el-date-picker v-model="form.scriptDate" type="date" value-format="YYYY-MM-DD" placeholder="请选择日期" style="width: 100%" />
         </el-form-item>
@@ -479,9 +487,15 @@ onMounted(async () => {
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="batchResultVisible" title="一键执行结果" width="640px">
+    <AppDialog
+      v-model="batchResultVisible"
+      title="一键执行结果"
+      subtitle="本次扫描到的未同步脚本执行汇总"
+      :icon="DataLine"
+      width="640px"
+    >
       <div class="batch-summary">
         <el-tag type="success">成功 {{ batchResult?.successCount ?? 0 }}</el-tag>
         <el-tag type="danger">失败 {{ batchResult?.failedCount ?? 0 }}</el-tag>
@@ -504,7 +518,7 @@ onMounted(async () => {
       <template #footer>
         <el-button type="primary" @click="batchResultVisible = false">关闭</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
     <DbScriptLogDrawer v-model="logVisible" :execution="logExecution" :script="logScript" />
   </main>

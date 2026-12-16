@@ -2,6 +2,7 @@
 import { Delete, EditPen, Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
+import AppDialog from '@/components/AppDialog.vue'
 import {
   createGitCredential,
   fetchGitCredentials,
@@ -174,8 +175,16 @@ onMounted(loadCredentials)
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="600px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" autocomplete="off">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      :subtitle="editingCredential ? '调整凭证信息，保存后继续供代码来源引用' : '登记 Git 仓库认证信息，保存后可供代码来源引用'"
+      :icon="Key"
+      width="600px"
+      form-layout="side"
+      :notice="editingCredential ? '密钥留空表示保留已保存内容，不会回显' : ''"
+    >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" autocomplete="off">
         <el-form-item label="凭证名称" prop="credentialName"><el-input v-model="form.credentialName" maxlength="64" show-word-limit /></el-form-item>
         <el-form-item label="认证类型" prop="credentialType"><el-radio-group v-model="form.credentialType" @change="handleCredentialTypeChange"><el-radio-button value="USERNAME_PASSWORD">用户名密码</el-radio-button><el-radio-button value="SSH_PRIVATE_KEY">SSH 私钥</el-radio-button></el-radio-group></el-form-item>
         <el-form-item label="用户名" prop="loginName"><el-input v-model="form.loginName" maxlength="128" autocomplete="off" :placeholder="form.credentialType === 'SSH_PRIVATE_KEY' ? '例如：git' : 'Git 服务用户名'" /></el-form-item>
@@ -184,7 +193,7 @@ onMounted(loadCredentials)
         <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
       </el-form>
       <template #footer><el-button @click="dialogVisible = false">取消</el-button><el-button :icon="Key" type="primary" :loading="submitting" @click="submitCredential">保存</el-button></template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

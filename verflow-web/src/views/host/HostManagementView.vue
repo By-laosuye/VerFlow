@@ -2,6 +2,7 @@
 import { Connection, Delete, EditPen, FolderAdd, Monitor, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
+import AppDialog from '@/components/AppDialog.vue'
 import {
   createHost,
   createHostGroup,
@@ -381,8 +382,15 @@ onMounted(loadGroups)
       </section>
     </section>
 
-    <el-dialog v-model="groupDialogVisible" :title="editingGroup ? '编辑分组' : '新增分组'" width="440px" destroy-on-close>
-      <el-form ref="groupFormRef" :model="groupForm" :rules="groupRules" label-width="84px">
+    <AppDialog
+      v-model="groupDialogVisible"
+      :title="editingGroup ? '编辑分组' : '新增分组'"
+      :subtitle="editingGroup ? '调整分组信息，用于对主机归类管理' : '创建主机分组，便于归类与筛选'"
+      :icon="FolderAdd"
+      width="440px"
+      form-layout="side"
+    >
+      <el-form ref="groupFormRef" :model="groupForm" :rules="groupRules" label-position="top">
         <el-form-item label="分组名称" prop="groupName">
           <el-input v-model="groupForm.groupName" maxlength="64" show-word-limit />
         </el-form-item>
@@ -394,10 +402,18 @@ onMounted(loadGroups)
         <el-button @click="groupDialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="groupSubmitting" @click="submitGroup">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog v-model="hostDialogVisible" :title="hostDialogTitle" width="660px" destroy-on-close>
-      <el-form ref="hostFormRef" :model="hostForm" :rules="hostRules" label-width="92px" autocomplete="off">
+    <AppDialog
+      v-model="hostDialogVisible"
+      :title="hostDialogTitle"
+      :subtitle="editingHost ? '调整主机连接参数，保存后可测试连通性' : '登记目标主机连接参数，保存后可测试连通性'"
+      :icon="Monitor"
+      width="660px"
+      form-layout="side"
+      :notice="editingHost?.secretConfigured ? '密码/私钥留空表示保留已保存内容，不会回显' : ''"
+    >
+      <el-form ref="hostFormRef" :model="hostForm" :rules="hostRules" label-position="top" autocomplete="off">
         <el-form-item label="主机名称" prop="hostName">
           <el-input v-model="hostForm.hostName" maxlength="64" />
         </el-form-item>
@@ -464,7 +480,7 @@ onMounted(loadGroups)
           </div>
         </div>
       </template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

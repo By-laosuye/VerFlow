@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Collection, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
+import AppDialog from '@/components/AppDialog.vue'
 import {
   createEnvironment,
   fetchEnvironments,
@@ -187,15 +188,22 @@ onMounted(loadEnvironments)
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="620px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="142px">
+    <AppDialog
+      v-model="dialogVisible"
+      :title="dialogTitle"
+      :subtitle="editingEnvironment ? '调整环境参数，保存后可供构建与发布引用' : '登记环境参数，保存后可供构建与发布引用'"
+      :icon="Collection"
+      width="620px"
+      form-layout="side"
+    >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="环境编码" prop="environmentCode">
           <el-input v-model="form.environmentCode" :disabled="Boolean(editingEnvironment)" maxlength="32" placeholder="例如：dev" />
         </el-form-item>
         <el-form-item label="环境名称" prop="environmentName">
           <el-input v-model="form.environmentName" maxlength="64" placeholder="例如：开发环境" />
         </el-form-item>
-        <el-form-item label="Spring Profile 参数" prop="springProfile">
+        <el-form-item label="参数" prop="springProfile">
           <el-input
             v-model="form.springProfile"
             maxlength="96"
@@ -213,7 +221,7 @@ onMounted(loadEnvironments)
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 

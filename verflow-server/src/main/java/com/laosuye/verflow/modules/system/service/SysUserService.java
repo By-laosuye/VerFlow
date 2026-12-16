@@ -39,6 +39,9 @@ public class SysUserService {
     /** 查不到用户时展示的兜底名称。 */
     private static final String SYSTEM_USER_NAME = "系统";
 
+    /** 新增用户的默认角色：普通用户，不作为管理员接收全量消息；仅 ADMIN 参与消息兜底接收。 */
+    private static final String DEFAULT_ROLE_CODE = "USER";
+
     @Resource
     private SysUserMapper sysUserMapper;
 
@@ -97,9 +100,11 @@ public class SysUserService {
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setDisplayName(request.displayName().trim());
+        // 显式设为普通角色，不依赖数据库 DEFAULT 'ADMIN'，避免新建账号意外成为消息兜底接收人。
+        user.setRoleCode(DEFAULT_ROLE_CODE);
         user.setStatus(1);
         sysUserMapper.insert(user);
-        LOGGER.info("新增用户 userId={} username={}", user.getId(), username);
+        LOGGER.info("新增用户 userId={} username={} roleCode={}", user.getId(), username, user.getRoleCode());
         return toResponse(user);
     }
 

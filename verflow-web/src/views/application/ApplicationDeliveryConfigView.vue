@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ArrowLeft, CircleCheck, Connection, Plus, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, CircleCheck, Connection, Key, Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppDialog from '@/components/AppDialog.vue'
 import { fetchApplications, type Application } from '@/api/application'
 import { useBreadcrumbBack } from '@/composables/useBreadcrumbBack'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
@@ -386,10 +387,17 @@ onMounted(loadData)
       <el-button type="primary" :loading="deliverySaving" @click="saveDeliveryConfig">保存全部配置</el-button>
     </footer>
 
-    <el-dialog v-model="credentialDialogVisible" :title="credentialDialogTitle" width="600px" destroy-on-close>
-      <el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-width="104px" autocomplete="off"><el-form-item label="凭证名称" prop="credentialName"><el-input v-model="credentialForm.credentialName" maxlength="64" /></el-form-item><el-form-item label="认证类型" prop="credentialType"><el-radio-group v-model="credentialForm.credentialType"><el-radio-button value="USERNAME_PASSWORD">用户名密码</el-radio-button><el-radio-button value="SSH_PRIVATE_KEY">SSH 私钥</el-radio-button></el-radio-group></el-form-item><el-form-item label="用户名" prop="loginName"><el-input v-model="credentialForm.loginName" maxlength="128" autocomplete="off" :placeholder="credentialForm.credentialType === 'SSH_PRIVATE_KEY' ? '例如：git' : 'Git 服务用户名'" /></el-form-item><el-form-item :label="credentialForm.credentialType === 'USERNAME_PASSWORD' ? '密码' : '私钥'"><el-input v-if="credentialForm.credentialType === 'USERNAME_PASSWORD'" v-model="credentialForm.secret" type="password" show-password maxlength="512" name="verflow-git-credential-password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" :placeholder="editingCredential ? '留空表示保留已保存的密码' : '仅在保存时使用，不会回显'" /><el-input v-else v-model="credentialForm.secret" type="textarea" :rows="4" maxlength="16000" name="verflow-git-credential-private-key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" :placeholder="editingCredential ? '留空表示保留已保存的私钥' : '仅在保存时使用，不会回显'" /></el-form-item><el-form-item label="状态"><el-radio-group v-model="credentialForm.status"><el-radio-button :value="1">启用</el-radio-button><el-radio-button :value="0">停用</el-radio-button></el-radio-group></el-form-item><el-form-item label="备注"><el-input v-model="credentialForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item></el-form>
+    <AppDialog
+      v-model="credentialDialogVisible"
+      :title="credentialDialogTitle"
+      subtitle="登记 Git 仓库认证信息，保存后可供当前应用引用"
+      :icon="Key"
+      width="600px"
+      form-layout="side"
+    >
+      <el-form ref="credentialFormRef" :model="credentialForm" :rules="credentialRules" label-position="top" autocomplete="off"><el-form-item label="凭证名称" prop="credentialName"><el-input v-model="credentialForm.credentialName" maxlength="64" /></el-form-item><el-form-item label="认证类型" prop="credentialType"><el-radio-group v-model="credentialForm.credentialType"><el-radio-button value="USERNAME_PASSWORD">用户名密码</el-radio-button><el-radio-button value="SSH_PRIVATE_KEY">SSH 私钥</el-radio-button></el-radio-group></el-form-item><el-form-item label="用户名" prop="loginName"><el-input v-model="credentialForm.loginName" maxlength="128" autocomplete="off" :placeholder="credentialForm.credentialType === 'SSH_PRIVATE_KEY' ? '例如：git' : 'Git 服务用户名'" /></el-form-item><el-form-item :label="credentialForm.credentialType === 'USERNAME_PASSWORD' ? '密码' : '私钥'"><el-input v-if="credentialForm.credentialType === 'USERNAME_PASSWORD'" v-model="credentialForm.secret" type="password" show-password maxlength="512" name="verflow-git-credential-password" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" :placeholder="editingCredential ? '留空表示保留已保存的密码' : '仅在保存时使用，不会回显'" /><el-input v-else v-model="credentialForm.secret" type="textarea" :rows="4" maxlength="16000" name="verflow-git-credential-private-key" autocomplete="off" data-lpignore="true" data-1p-ignore="true" :placeholder="editingCredential ? '留空表示保留已保存的私钥' : '仅在保存时使用，不会回显'" /></el-form-item><el-form-item label="状态"><el-radio-group v-model="credentialForm.status"><el-radio-button :value="1">启用</el-radio-button><el-radio-button :value="0">停用</el-radio-button></el-radio-group></el-form-item><el-form-item label="备注"><el-input v-model="credentialForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item></el-form>
       <template #footer><el-button @click="credentialDialogVisible = false">取消</el-button><el-button type="primary" @click="saveCredential">保存</el-button></template>
-    </el-dialog>
+    </AppDialog>
   </main>
 </template>
 
