@@ -656,6 +656,7 @@ class Panel(tk.Tk):
         self.active_tab = "backend"
         self.logs_visible = True
         self.show_heartbeat = False    # 是否显示面板探活产生的心跳日志
+        self.auto_wrap = False         # 日志是否自动换行（开启后长日志折行，横向滚动条消失）
         self._heartbeat_hinted = False  # 每组日志只提示一次「心跳已隐藏」
         self._expanded_size: tuple[int, int] | None = None
 
@@ -776,6 +777,12 @@ class Panel(tk.Tk):
             reserve="心跳已隐藏",
         )
         self.heartbeat_button.pack(side="right", padx=(6, 0))
+        self.wrap_button = RoundedButton(
+            tools, "换行关", self._toggle_auto_wrap, height=24,
+            kind="ghost", font=(self.font_family, 8), bg=BG, pad=12,
+            reserve="换行开",
+        )
+        self.wrap_button.pack(side="right", padx=(6, 0))
 
         shell = tk.Frame(parent, bg=BORDER, padx=1, pady=1)
         shell.pack(fill="both", expand=True)
@@ -857,13 +864,23 @@ class Panel(tk.Tk):
         if hidden:
             self._heartbeat_hinted = True
             self._append_line(f"{HEARTBEAT_HINT}（其中 {hidden} 条）", "meta")
-        self.log_text.see("end")
+        # 只滚垂直到末尾，不重置横向滚动位置：日志很长时横向滚动到右侧后，
+        # 新日志/心跳到来不应把视图拽回最左边。see("end") 会同时调整横向视图，不能用。
+        self.log_text.yview_moveto(1.0)
 
     def _toggle_heartbeat(self) -> None:
         """切换是否显示面板探活产生的心跳日志，仅影响面板显示，不改日志文件。"""
         self.show_heartbeat = not self.show_heartbeat
         self.heartbeat_button.set_text("心跳显示中" if self.show_heartbeat else "心跳已隐藏")
         self._render_log_view()
+
+    def _toggle_auto_wrap(self) -> None:
+        """切换日志自动换行：开启后长日志在面板宽度内折行，无需横向拖动。"""
+        self.auto_wrap = not self.auto_wrap
+        self.log_text.configure(wrap="word" if self.auto_wrap else "none")
+        self.wrap_button.set_text("换行开" if self.auto_wrap else "换行关")
+        # 切换 wrap 会重排全部文本，滚到底部；横向位置在换行模式下无意义，不重置。
+        self.log_text.yview_moveto(1.0)
 
     def _split_heartbeat(self, lines: list[str]) -> tuple[list[str], int]:
         """按心跳开关过滤一批日志行，返回（可见行, 被隐藏的心跳行数）。"""
@@ -974,7 +991,8 @@ class Panel(tk.Tk):
                     self.log_text.configure(state="normal")
                     self.log_text.delete("1.0", "300.0")
                     self.log_text.configure(state="disabled")
-                self.log_text.see("end")
+                # 只滚垂直到末尾，保留用户当前的横向滚动位置（见 _render_log_view 说明）
+                self.log_text.yview_moveto(1.0)
         except Exception:
             pass
         self.after(int(LOG_INTERVAL * 1000), self._refresh_logs)
