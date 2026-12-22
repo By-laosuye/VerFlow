@@ -74,7 +74,8 @@ public class BuildExecutionService {
         catch (BuildTimeoutException exception) { finish(task, "超时", exception.getMessage()); appendSafely(workspace, "任务超时：" + exception.getMessage()); }
         catch (Exception exception) { LOGGER.error("打包任务执行失败 taskNo={}", task.getTaskNo(), exception); fail(task, conciseReason(exception)); appendSafely(workspace, "任务失败：" + conciseReason(exception)); }
         finally {
-            if (workspace != null) try { buildWorkspaceService.deleteTaskTemporaryDirectories(workspace); } catch (IOException exception) { LOGGER.warn("清理打包临时目录失败 taskNo={}", task.getTaskNo(), exception); appendSafely(workspace, "警告：临时目录清理失败"); }
+            // 临时目录清理移交后台虚拟线程，任务终态与构建锁不再等待 node_modules 等大目录删除
+            if (workspace != null) buildWorkspaceService.cleanupTemporaryDirectoriesAsync(task.getTaskNo(), workspace);
             buildConcurrencyService.release(task.getApplicationId(), task.getTaskNo()); buildConcurrencyService.clearCancel(task.getTaskNo());
         }
     }
