@@ -18,6 +18,8 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -31,6 +33,9 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class BuildArtifactService {
+    /** ZIP 顶层目录名允许的字符，与发布端顶层目录检查规则保持一致。 */
+    private static final Pattern SAFE_ZIP_ROOT_DIRECTORY = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]*$");
+
     @jakarta.annotation.Resource
     private BuildArtifactMapper buildArtifactMapper;
     @Autowired
@@ -48,7 +53,8 @@ public class BuildArtifactService {
         if ("DIRECTORY_TO_ZIP".equals(snapshot.artifactPackagingMode())) {
             if (!Files.isDirectory(artifactSource) || !"ZIP".equals(snapshot.applicationType()))
                 throw new IllegalStateException("目录压缩仅支持 ZIP 应用目录产物");
-            zipDirectory(artifactSource, stagingFile);
+            String zipRootDirectory = resolveZipRootDirectory(source, artifactSource, artifactName);
+            zipDirectory(artifactSource, stagingFile, zipRootDirectory);
         } else {
             verifyFileType(artifactSource, snapshot.applicationType());
             Files.copy(artifactSource, stagingFile, StandardCopyOption.REPLACE_EXISTING);
@@ -136,11 +142,30 @@ public class BuildArtifactService {
         return result;
     }
 
-    private void zipDirectory(Path directory, Path target) throws IOException {
+    /**
+     * 解析 ZIP 顶层目录名：优先取产物源目录名，源目录为工作区根目录或名称不符合发布端规则时回退到制品名去掉 .zip。
+     */
+    private String resolveZipRootDirectory(Path source, Path artifactSource, String artifactName) {
+        if (!artifactSource.equals(source) && artifactSource.getFileName() != null) {
+            String directoryName = artifactSource.getFileName().toString();
+            if (SAFE_ZIP_ROOT_DIRECTORY.matcher(directoryName).matches()) return directoryName;
+        }
+        String lowerName = artifactName.toLowerCase(Locale.ROOT);
+        String baseName = lowerName.endsWith(".zip") ? artifactName.substring(0, artifactName.length() - 4) : artifactName;
+        if (SAFE_ZIP_ROOT_DIRECTORY.matcher(baseName).matches()) return baseName;
+        return "package";
+    }
+
+    /**
+     * 将目录内容压缩为带顶层目录的 ZIP，顶层目录用于下载解压后仍保留文件夹层级。
+     */
+    private void zipDirectory(Path directory, Path target, String rootDirectory) throws IOException {
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(target)); var walk = Files.walk(directory)) {
+            output.putNextEntry(new ZipEntry(rootDirectory + "/"));
+            output.closeEntry();
             for (Path file : walk.filter(Files::isRegularFile).toList()) {
                 Path relative = directory.relativize(file);
-                output.putNextEntry(new ZipEntry(relative.toString().replace('\\', '/')));
+                output.putNextEntry(new ZipEntry(rootDirectory + "/" + relative.toString().replace('\\', '/')));
                 Files.copy(file, output);
                 output.closeEntry();
             }

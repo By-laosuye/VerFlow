@@ -74,6 +74,8 @@ const ACTIVITY_CHECK_MILLIS = 10_000
 const ACTIVITY_TIMEOUT_MILLIS = 45_000
 /** 单次进入页面追平历史日志的字节上限，避免长日志把首屏拖久。 */
 const MAX_CATCH_UP_BYTES = 1_500_000
+/** 执行中超过该秒数没有新日志时，在日志区提示正在等待进程输出。 */
+const LOG_SILENCE_HINT_SECONDS = 10
 
 /** 日志分块,用于增量渲染与按块裁剪。 */
 interface LogChunk {
@@ -130,6 +132,12 @@ let bootstrapped = false
 let activatedOnce = false
 /** 最近一次收到服务端事件的时间戳,含心跳注释。 */
 let lastActivityAt = 0
+/** 最近一次收到日志内容的时间，SSE 心跳不算日志输出。 */
+const lastLogAt = ref(0)
+/** 当前时间，执行中每秒更新一次，用于运行时长和日志静默提示。 */
+const now = ref(Date.now())
+/** 执行中任务状态条的秒级刷新定时器。 */
+let statusTimer: number | undefined
 /** 连接活动看门狗定时器。 */
 let activityTimer: number | undefined
 /** 本轮追平历史日志已读取的字节数,用于控制首屏读取预算。 */
@@ -137,6 +145,29 @@ let caughtUpBytes = 0
 
 /** 申请是否已进入终态。 */
 const terminal = computed(() => ['成功', '失败', '已取消', '超时'].includes(execution.value?.status ?? ''))
+
+/** 是否处于执行中，用于控制实时状态条与定时刷新。 */
+const running = computed(() => Boolean(execution.value) && !terminal.value)
+
+/** 执行耗时按开始时间实时计算，终态后使用结束时间。 */
+const liveElapsedSeconds = computed(() => {
+  const current = execution.value
+  if (!current?.startTime) return current?.durationSeconds ?? 0
+  const start = new Date(current.startTime).getTime()
+  if (!Number.isFinite(start)) return current.durationSeconds ?? 0
+  const end = terminal.value && current.endTime ? new Date(current.endTime).getTime() : now.value
+  return Number.isFinite(end) ? Math.max(0, Math.floor((end - start) / 1000)) : 0
+})
+
+/** 距离最近一次收到日志内容的秒数，尚未收到日志时从任务开始时间算起。 */
+const logSilentSeconds = computed(() => {
+  if (!running.value) return 0
+  const start = execution.value?.startTime ? new Date(execution.value.startTime).getTime() : NaN
+  const baseline = lastLogAt.value || (Number.isFinite(start) ? start : now.value)
+  return Math.max(0, Math.floor((now.value - baseline) / 1000))
+})
+
+const logSilentTooLong = computed(() => running.value && logSilentSeconds.value >= LOG_SILENCE_HINT_SECONDS)
 
 /** 仅失败或超时的发布提供智能诊断入口，成功与执行中不打扰。 */
 const canDiagnose = computed(() => ['失败', '超时'].includes(execution.value?.status ?? ''))
@@ -296,10 +327,32 @@ function teardown(): void {
   stopped = true
   stopStream()
   clearTimer()
+  stopStatusTimer()
   if (scrollFrame) {
     window.cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
   }
+}
+
+/** 按执行状态启停秒级刷新，任务结束后不继续空转。 */
+function syncStatusTimer(): void {
+  if (!running.value) {
+    stopStatusTimer()
+    return
+  }
+  now.value = Date.now()
+  if (statusTimer !== undefined) return
+  statusTimer = window.setInterval(() => {
+    now.value = Date.now()
+    if (!running.value) stopStatusTimer()
+  }, 1000)
+}
+
+/** 释放执行状态刷新定时器。 */
+function stopStatusTimer(): void {
+  if (statusTimer === undefined) return
+  window.clearInterval(statusTimer)
+  statusTimer = undefined
 }
 
 /** 首次加载:先取一次完整快照,再建立实时连接。 */
@@ -343,6 +396,7 @@ function openStream(): void {
     {
       onProgress: (value) => {
         execution.value = value
+        syncStatusTimer()
         connectionIssue.value = false
         const scriptCount = value.dbScripts?.total ?? 0
         if (scriptCount !== dbScriptLoadedCount) void loadDbScriptExecutions()
@@ -493,6 +547,7 @@ async function refresh(): Promise<boolean> {
   caughtUpBytes = 0
   try {
     execution.value = await fetchReleaseExecution(releaseApplicationId, true)
+    syncStatusTimer()
     if (execution.value?.versionNo) {
       breadcrumbStore.setLabel(breadcrumbKey, execution.value.versionNo)
     }
@@ -612,7 +667,10 @@ async function loadLogs(): Promise<void> {
 function applyLog(chunk: ReleaseExecutionLog): void {
   logOffset.value = chunk.nextOffset
   if (chunk.finished) logFinished.value = true
-  if (chunk.content) appendLog(chunk.content)
+  if (chunk.content) {
+    lastLogAt.value = Date.now()
+    appendLog(chunk.content)
+  }
 }
 
 /** 批量合并日志片段,合并到下一帧再写入视图,避免高频推送造成频繁重排。 */
@@ -1214,6 +1272,16 @@ function backupNamedByExecutionNo(path: string): boolean {
             <el-button :icon="Delete" text size="small" @click="clearLogView">清空视图</el-button>
           </div>
         </div>
+        <div v-if="running" class="log-runtime">
+          <span class="log-runtime-dot" />
+          <span>正在执行<template v-if="execution?.currentStepName">：{{ execution.currentStepName }}</template></span>
+          <span>已运行 {{ formatDuration(liveElapsedSeconds) }}</span>
+          <span v-if="logSilentTooLong" class="log-runtime-wait">
+            已 {{ logSilentSeconds }} 秒无新日志，任务仍在执行，等待进程输出…
+          </span>
+          <span v-else-if="lastLogAt > 0">最近收到日志 {{ logSilentSeconds }} 秒前</span>
+          <span v-else>等待日志输出…</span>
+        </div>
         <div ref="logBox" class="execution-log">
           <pre v-if="logChunks.length"><span v-for="chunk in logChunks" :key="chunk.id">{{ chunk.text }}</span></pre>
           <p v-else class="log-empty">等待日志输出…</p>
@@ -1422,6 +1490,10 @@ function backupNamedByExecutionNo(path: string): boolean {
 .host-status .el-icon { color: #409eff; }
 .download-cell { display: inline-flex; }
 .log-actions { display: flex; align-items: center; gap: 6px; }
+.log-runtime { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 10px; color: #64748b; font-size: 12px; }
+.log-runtime-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #3b82f6; animation: log-runtime-pulse 1.4s ease-in-out infinite; }
+.log-runtime-wait { color: #b45309; }
+@keyframes log-runtime-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 .execution-log { max-height: 420px; overflow: auto; padding: 14px; border-radius: 6px; background: #111827; }
 .execution-log pre { margin: 0; color: #d1fae5; font: 12px/1.7 Consolas, Monaco, monospace; white-space: pre-wrap; word-break: break-all; }
 .log-empty { margin: 0; color: #9ca3af; font-size: 12px; }

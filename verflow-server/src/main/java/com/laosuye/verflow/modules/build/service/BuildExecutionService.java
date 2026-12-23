@@ -3,6 +3,7 @@ package com.laosuye.verflow.modules.build.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laosuye.verflow.modules.build.dto.BuildStepSnapshot;
 import com.laosuye.verflow.modules.build.dto.BuildTaskSnapshot;
+import com.laosuye.verflow.modules.build.entity.BuildArtifact;
 import com.laosuye.verflow.modules.build.entity.BuildTask;
 import com.laosuye.verflow.modules.build.mapper.BuildTaskMapper;
 import com.laosuye.verflow.modules.delivery.entity.GitCredential;
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +39,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class BuildExecutionService {
     private static final Logger LOGGER = LoggerFactory.getLogger(BuildExecutionService.class);
+    /** 子进程连续无输出超过该秒数后写入第一条运行中提示。 */
+    private static final long PROCESS_SILENCE_FIRST_SECONDS = 10L;
+    /** 长时间无输出时后续运行中提示的间隔秒数。 */
+    private static final long PROCESS_SILENCE_HEARTBEAT_SECONDS = 15L;
     @Resource private BuildTaskMapper buildTaskMapper;
     @Resource private ObjectMapper objectMapper;
     @Autowired private BuildWorkspaceService buildWorkspaceService;
@@ -68,8 +75,15 @@ public class BuildExecutionService {
             cloneRepository(task, workspace, snapshot.timeoutSeconds());
             for (BuildStepSnapshot step : snapshot.steps()) executeStep(task, workspace, step, snapshot.timeoutSeconds(), buildEnvironment);
             if (buildConcurrencyService.isCancelRequested(task.getTaskNo())) throw new BuildCancelledException();
-            buildArtifactService.archive(task, snapshot, workspace.source(), workspace.staging());
-            buildLogService.append(workspace.logFile(), "制品归档完成，任务执行成功"); finish(task, "成功", null);
+            long archiveStartedAt = System.nanoTime();
+            buildLogService.append(workspace.logFile(), "开始归档制品：源路径 " + snapshot.artifactSourcePath()
+                    + "，归档方式 " + snapshot.artifactPackagingMode());
+            BuildArtifact artifact = buildArtifactService.archive(task, snapshot, workspace.source(), workspace.staging());
+            long archiveSeconds = Duration.ofNanos(System.nanoTime() - archiveStartedAt).toSeconds();
+            buildLogService.append(workspace.logFile(), "制品归档完成：" + artifact.getArtifactName()
+                    + "，大小 " + (artifact.getFileSize() == null ? 0L : artifact.getFileSize())
+                    + " 字节，耗时 " + archiveSeconds + " 秒，任务执行成功");
+            finish(task, "成功", null);
         } catch (BuildCancelledException exception) { finish(task, "已取消", null); appendSafely(workspace, "任务已取消"); }
         catch (BuildTimeoutException exception) { finish(task, "超时", exception.getMessage()); appendSafely(workspace, "任务超时：" + exception.getMessage()); }
         catch (Exception exception) { LOGGER.error("打包任务执行失败 taskNo={}", task.getTaskNo(), exception); fail(task, conciseReason(exception)); appendSafely(workspace, "任务失败：" + conciseReason(exception)); }
@@ -227,16 +241,44 @@ public class BuildExecutionService {
         return normalized.endsWith("\n") ? normalized : normalized + "\n";
     }
     private void runProcess(BuildTask task, Path logFile, List<String> command, Path directory, int timeoutSeconds, String title, Map<String, String> environment) throws Exception {
-        buildLogService.append(logFile, title); ProcessBuilder builder = new ProcessBuilder(command); builder.directory(directory.toFile()); builder.redirectErrorStream(true);
+        long startedAtNanos = System.nanoTime();
+        buildLogService.append(logFile, title + "，超时上限 " + timeoutSeconds + " 秒");
+        ProcessBuilder builder = new ProcessBuilder(command); builder.directory(directory.toFile()); builder.redirectErrorStream(true);
         builder.environment().putAll(environment);
-        Process process = builder.start(); Thread output = Thread.ofVirtual().start(() -> copyOutput(process, logFile));
+        AtomicLong lastOutputAtNanos = new AtomicLong(startedAtNanos);
+        AtomicBoolean hasOutput = new AtomicBoolean(false);
+        Process process = builder.start();
+        Thread output = Thread.ofVirtual().start(() -> copyOutput(process, logFile, () -> {
+            lastOutputAtNanos.set(System.nanoTime());
+            hasOutput.set(true);
+        }));
         long deadline = System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos();
+        long lastHeartbeatAtNanos = startedAtNanos;
         while (process.isAlive()) {
             if (buildConcurrencyService.isCancelRequested(task.getTaskNo())) { stopProcess(process); throw new BuildCancelledException(); }
             if (System.nanoTime() >= deadline) { stopProcess(process); throw new BuildTimeoutException(title + "超过" + timeoutSeconds + "秒"); }
+            long currentNanos = System.nanoTime();
+            long lastOutputAt = lastOutputAtNanos.get();
+            long intervalNanos = lastHeartbeatAtNanos == startedAtNanos
+                    ? TimeUnit.SECONDS.toNanos(PROCESS_SILENCE_FIRST_SECONDS)
+                    : TimeUnit.SECONDS.toNanos(PROCESS_SILENCE_HEARTBEAT_SECONDS);
+            // 仅当真实进程输出已经静默足够久且距离上次进度提示达到间隔时补一条运行中提示，
+            // 避免高频输出被提示刷屏，也让长时间无输出的依赖解析、编译阶段能看出任务仍在运行。
+            if (currentNanos - lastOutputAt >= TimeUnit.SECONDS.toNanos(PROCESS_SILENCE_FIRST_SECONDS)
+                    && currentNanos - lastHeartbeatAtNanos >= intervalNanos) {
+                long silenceSeconds = Duration.ofNanos(currentNanos - lastOutputAt).toSeconds();
+                String outputStatus = hasOutput.get() ? "最近进程输出在 " + silenceSeconds + " 秒前" : "尚未收到进程输出";
+                buildLogService.append(logFile, title + " 仍在运行：已耗时 "
+                        + Duration.ofNanos(currentNanos - startedAtNanos).toSeconds() + " 秒，" + outputStatus
+                        + "，超时上限 " + timeoutSeconds + " 秒");
+                lastHeartbeatAtNanos = currentNanos;
+            }
             Thread.sleep(200);
         }
-        output.join(3000); int exit = process.exitValue(); buildLogService.append(logFile, title + "结束，退出码=" + exit); if (exit != 0) throw new IllegalStateException(title + "失败，退出码=" + exit);
+        output.join(3000); int exit = process.exitValue();
+        long durationSeconds = Duration.ofNanos(System.nanoTime() - startedAtNanos).toSeconds();
+        buildLogService.append(logFile, title + "结束，退出码=" + exit + "，耗时 " + durationSeconds + " 秒");
+        if (exit != 0) throw new IllegalStateException(title + "失败，退出码=" + exit);
     }
     private String runForOutput(BuildTask task, Path logFile, List<String> command, Path directory, int timeoutSeconds) throws Exception {
         ProcessBuilder builder = new ProcessBuilder(command); builder.directory(directory.toFile()); builder.redirectErrorStream(true); Process process = builder.start();
@@ -244,7 +286,7 @@ public class BuildExecutionService {
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { stopProcess(process); throw new BuildTimeoutException("读取 Git 提交信息超时"); }
         if (process.exitValue() != 0) throw new IllegalStateException("读取 Git 提交信息失败"); return output;
     }
-    private void copyOutput(Process process, Path logFile) { try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) buildLogService.append(logFile, line); } catch (IOException exception) { LOGGER.warn("读取构建进程输出失败", exception); } }
+    private void copyOutput(Process process, Path logFile, Runnable onOutput) { try (var reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) { onOutput.run(); buildLogService.append(logFile, line); } } catch (IOException exception) { LOGGER.warn("读取构建进程输出失败", exception); } }
     private void stopProcess(Process process) { process.descendants().forEach(ProcessHandle::destroyForcibly); process.destroyForcibly(); }
     private void finish(BuildTask task, String status, String reason) { task.setStatus(status); task.setFailureReason(reason); task.setEndTime(LocalDateTime.now()); task.setDurationSeconds(task.getStartTime() == null ? null : (int) ChronoUnit.SECONDS.between(task.getStartTime(), task.getEndTime())); buildTaskMapper.updateById(task); publishBuildMessage(task, status); }
 
